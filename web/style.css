@@ -254,3 +254,9 @@ input[type=range] { accent-color: var(--acc); width: 110px; }
 .jobprev.mini { max-height: 90px; width: auto; display: block; margin-top: 6px; }
 .iconbtn.on { color: var(--acc2); }
 .toolbar .seg button { padding: 5px 9px; gap: 6px; }
+.animbar { position: absolute; left: 62px; bottom: 12px; background: rgba(20,21,23,.88); border: 1px solid var(--line2); border-radius: 9px; padding: 5px 8px 5px 12px; font-size: 12.5px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
+.animbar[hidden] { display: none; }
+.animbar select { background: #17181a; color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 4px 6px; font: inherit; max-width: 240px; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; align-items: center; }
+.keys kbd { background: #17181a; border: 1px solid var(--line2); border-radius: 6px; padding: 3px 8px; font: 12px Consolas, monospace; color: var(--acc2); white-space: nowrap; justify-self: start; }
+#btnHelp { font-weight: 700; width: 30px; justify-content: center; }

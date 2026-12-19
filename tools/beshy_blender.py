@@ -304,7 +304,8 @@ def cmd_export(a):
             except Exception as e:
                 print("beshy: material", m.name, e)
         kw = dict(filepath=os.path.abspath(a["glb"]), export_format="GLB", export_apply=True,
-                  use_visible=True, export_cameras=False, export_lights=False, export_animations=False,
+                  use_visible=True, export_cameras=False, export_lights=False,
+                  export_animations=any(o.type == "ARMATURE" for o in bpy.context.scene.objects) and bool(bpy.data.actions),
                   export_rest_position_armature=False, export_yup=True)
         try:
             bpy.ops.export_scene.gltf(**kw)

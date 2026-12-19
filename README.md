@@ -28,6 +28,10 @@ Claude Code or Codex installed and signed in.
 - Under the send button, pick the **subscription, model and effort for this send** without touching
   your defaults, and ask for **2 or 3 takes**: separate agents work the same brief in parallel and
   each lands as its own version. Up to four AI jobs run at once, across any assets.
+- A failed or cancelled job has **Retry**; any AI-made version can be **run again** from its menu
+  to get another result from the same brief.
+- Rigged models show an **Animation** picker in the viewport to play their clips.
+- Press **?** for the keyboard shortcuts.
 - **Retopology** tab: wireframe view and triangle counts; ask for a triangle target, clean
   quads or a game-ready pass, optionally keeping UVs and textures working.
 - **UV** tab: checker view and the UV layout; ask for an unwrap or repack.

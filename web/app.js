@@ -467,6 +467,7 @@ async function selectVersion(vid, frame = false) {
   renumber();
   renderRight();
   const ok = await view.load(fileUrl(a.id, vid, 'model.glb', v.t));
+  renderAnim();
   if (!ok) return;
   if (frame) view.frame('persp');
   updateHighlights(); drawOverlay(); updateHint(); renderInfo();
@@ -704,6 +705,7 @@ $('#right').addEventListener('click', (e) => {
   const jc = e.target.closest('[data-job]'), jb = jc && S.jobs.find((j) => j.id === jc.dataset.job);
   if (act === 'cancel' && jb) return api(`/api/jobs/${jb.id}/cancel`, {}).catch(fail);
   if (act === 'dismiss' && jb) { dropJob(jb); renderRight(); return; }
+  if (act === 'retry' && jb) return api(`/api/jobs/${jb.id}/retry`, { ai: aiPayload(jb.kind) }).then((j) => { dropJob(jb); watchJob(j.job); }).catch(fail);
   if (act === 'jobtoggle' && jb) { S.jobOpen = S.jobOpen === jb.id ? null : jb.id; return renderJob(); }
   if (act === 'aireset') { delete S.ai[e.target.closest('[data-aitask]').dataset.aitask]; return renderRight(); }
   if (e.target.dataset.pdel !== undefined) { S.preserve.splice(+e.target.dataset.pdel, 1); saveReviewSoon(); return renderRight(); }
@@ -797,6 +799,20 @@ function setStage(st) {
   drawUVPanel();
 }
 
+function renderAnim() {
+  const el = $('#animBar');
+  el.hidden = !view.clips.length;
+  if (view.clips.length) el.innerHTML = `Animation <select id="animSel"><option value="-1">Saved pose</option>${view.clips.map((c, i) => `<option value="${i}" ${i === view.playing ? 'selected' : ''}>${esc(c.name || 'Clip ' + (i + 1))} (${c.duration.toFixed(1)}s)</option>`).join('')}</select>`;
+}
+$('#animBar').addEventListener('change', (e) => { if (e.target.id === 'animSel') { view.playClip(+e.target.value); drawOverlay(); } });
+function helpDialog() {
+  const K = [['1 - 6', 'Lit, Clay, Wire, Unlit, Matcap, Normals'], ['V', 'Orbit (no drawing)'], ['P / C / A / B', 'Pen, circle, arrow, box'], ['T', 'Text note'], ['F', 'Paint faces'], ['N', 'Pin a point on the surface'], ['E', 'Eraser'],
+    ['Ctrl+Z / Ctrl+Y', 'Undo / redo notes'], ['Ctrl+Enter', 'Send to the AI'], ['Home', 'Frame the model'], ['G', 'Grid on / off'], ['R', 'Turntable on / off'], ['Esc', 'Back to orbit, or close a dialog'],
+    ['Left drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom'], ['Right-click a version', 'Export, run again, delete and more'], ['Drop a file', 'Model: import it. Image: add as reference'], ['Ctrl+V', 'Paste an image as reference']];
+  const m = modal(`<div class="dhead" data-narrow>Shortcuts</div><div class="dbody"><div class="keys">${K.map(([k, d]) => `<kbd>${esc(k)}</kbd><span>${esc(d)}</span>`).join('')}</div></div>
+    <div class="dfoot"><div class="grow"></div><button class="btn" id="hClose">Close</button></div>`);
+  $('#hClose', m).onclick = closeModal;
+}
 function renderJob() {
   const el = $('#jobCard');
   if (!el) return;
@@ -810,7 +826,7 @@ function renderJob() {
     return `<div class="card job" data-job="${j.id}" style="border-color:${j.status === 'error' ? 'var(--red)' : 'var(--acc)'}">
     <div class="jobhead">${busy ? '<div class="spin"></div>' : ''}<b>${esc(j.title)}${j.kind !== 'critique' && j.version ? ` · ${esc(j.version)}` : ''}</b><div class="grow"></div><span class="dim">${mm(j)}</span>
       ${many ? `<button class="btn small" data-act="jobtoggle">${open ? 'Hide' : 'Log'}</button>` : ''}
-      ${busy ? '<button class="btn small" data-act="cancel">Cancel</button>' : '<button class="btn small" data-act="dismiss">Dismiss</button>'}</div>
+      ${busy ? '<button class="btn small" data-act="cancel">Cancel</button>' : `${j.status !== 'done' && j.kind !== 'sketch' ? '<button class="btn small" data-act="retry" title="Run the same brief again with the model chosen below">Retry</button>' : ''}<button class="btn small" data-act="dismiss">Dismiss</button>`}</div>
     <div class="dim" style="margin-top:4px">${esc(j.status === 'error' && j.error ? j.error.split('\n')[0].slice(0, 160) : j.phase)}${j.model ? ` · ${esc(j.model)} · ${esc(j.effort)}` : ''}</div>
     ${j.preview && busy && (open || many) ? `<img class="jobprev ${many && !open ? 'mini' : ''}" src="${j.preview}" alt="" title="The agent's latest check render">` : ''}
     ${open ? `<div class="joblog" data-log="${j.id}">${j.log.map((l) => `<div class="${l.k}">${esc(l.m)}</div>`).join('') || '<div class="dim">Starting...</div>'}</div>` : ''}</div>`;
@@ -979,6 +995,7 @@ function versionMenu(vid) {
     <div class="dsub">${esc([kind, v.base ? 'from ' + v.base : '', v.model ? `${v.model}, ${v.effort} effort` : '', v.seconds ? `${Math.round(v.seconds / 60) || 1} min` : '', when].filter(Boolean).join(' · '))}</div>
     <div class="dbody">${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
     <div class="menu"><button class="btn" data-m="export">${ic('download')} Export this version...</button>
+      ${v.rerun ? `<button class="btn" data-m="rerun" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} Run this brief again as a new version</button>` : ''}
       <button class="btn" data-m="open">${ic('cube')} Open in Blender</button>
       <button class="btn" data-m="refresh">${ic('undo')} Reload after editing in Blender</button>
       <button class="btn" data-m="reveal">${ic('folder')} Show files</button>
@@ -990,6 +1007,7 @@ function versionMenu(vid) {
     closeModal();
     try {
       if (act === 'export') return exportDialog(vid);
+      if (act === 'rerun') { const j = await api(`/api/assets/${a.id}/versions/${vid}/rerun`, { ai: aiPayload(v.kind) }); toast('Running the same brief again. It lands as a new version.'); return watchJob(j.job); }
       if (act === 'open') { await api(`/api/assets/${a.id}/versions/${vid}/open`, {}); return toast(`Opening ${vid} in Blender. Save there and Beshy picks the change up when you come back.`); }
       if (act === 'reveal') return api(`/api/assets/${a.id}/versions/${vid}/reveal`, {});
       if (act === 'refresh') { if (S.vid !== vid) await selectVersion(vid); return refreshFromBlender(true); }
@@ -1332,6 +1350,7 @@ $('#btnGrid').onclick = (e) => { view.showGrid = !view.showGrid; e.currentTarget
 $('#btnImport').onclick = () => importDialog().catch(fail);
 $('#btnSketch').onclick = () => setCenter('sketch');
 $('#btnSettings').onclick = $('#aiChip').onclick = () => settingsDialog(false);
+$('#btnHelp').onclick = helpDialog;
 $('#btnOpenBlender').onclick = () => S.asset && S.vid && api(`/api/assets/${S.asset.id}/versions/${S.vid}/open`, {}).then(() => toast(`Opening ${S.vid} in Blender. Edits you save there change this version.`)).catch(fail);
 $('#btnRender').onclick = async (e) => {
   if (!S.asset || !S.vid) return;
@@ -1354,6 +1373,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || e.ctrlKey || e.altKey || !$('#modal').hidden || S.center !== 'review') return;
   const k = e.key.toLowerCase();
+  if (e.key === '?') return helpDialog();
   const map = { v: 'orbit', p: 'pen', c: 'circle', a: 'arrow', b: 'box', t: 'text', f: 'faces', e: 'eraser', n: 'pin' };
   if (map[k]) { setTool(map[k]); e.preventDefault(); }
   else if (k === 'g') $('#btnGrid').click();
@@ -1425,6 +1445,8 @@ async function selfTest() {
     toast('shots=' + ((S.asset && S.asset.shots) || []).length, false, 60000);
     return;
   }
+  if (t === 'help') return helpDialog();
+  if (hp.get('anim')) { $('#animSel').value = hp.get('anim'); view.playClip(+hp.get('anim')); }
   if (t === 'critique') return sendCritique();
   if (t === 'export') return exportDialog();
   if (t === 'vmenu') return versionMenu(S.vid);

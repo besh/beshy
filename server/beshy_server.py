@@ -442,6 +442,7 @@ class Job:
         self.provider = self.model = self.effort = ""
         self.dir = ""
         self.result = None
+        self.payload = None
         JOBS[self.id] = self
 
     def preview(self):
@@ -991,6 +992,8 @@ def job_thread(job, payload):
             base = payload["base"]
             shutil.copy2(os.path.join(version_dir(job.aid, base), "model.blend"), blend)
             write_revise_brief(d, asset, base, payload, blender, ver, job.kind)
+            # kept so the same brief can be run again later as another take
+            write_json(os.path.join(d, "request.json"), {k: v for k, v in payload.items() if k not in ("ai", "variant")})
         before = sha(blend)
         job.status = "agent"
         job.phase = "%s is working in Blender" % provider["name"]
@@ -1022,6 +1025,7 @@ def job_thread(job, payload):
                 "effort": effort, "summary": summary or result,
                 "title": " - ".join(x for x in (TASKS[job.kind] if job.kind in ("retopo", "uv", "texture") else "",
                                                 (payload.get("instruction") or payload.get("prompt") or "").strip()[:80]) if x),
+                "rerun": os.path.exists(os.path.join(d, "request.json")),
                 "recipe": payload.get("recipe") or {}, "variant": payload.get("variant") or None,
                 "notes": [{"n": n.get("n"), "text": n.get("text", "")} for n in payload.get("notes", [])],
                 "instruction": payload.get("instruction", ""), "seconds": round(time.time() - job.started)}
@@ -1066,6 +1070,7 @@ def start_job(kind, aid, payload, title):
             job = Job(kind, aid, vid, title)
             job.dir = version_dir(aid, vid)
         os.makedirs(job.dir, exist_ok=True)
+        job.payload = payload
     threading.Thread(target=job_thread, args=(job, payload), daemon=True).start()
     return job
 
@@ -1280,6 +1285,18 @@ class H(BaseHTTPRequestHandler):
                 shutil.rmtree(asset_dir(aid), ignore_errors=True)
                 raise
             return {"job": job.public(), "asset": aid}
+        m = re.fullmatch(r"/api/jobs/(\w+)/retry", p)
+        if m:
+            j = JOBS.get(m.group(1))
+            if not j or not getattr(j, "payload", None):
+                raise RuntimeError("That job is gone. Send it again from the review.")
+            if j.kind == "sketch" or not os.path.isdir(asset_dir(j.aid)):
+                raise RuntimeError("Build it again from the Sketch page.")
+            pl = dict(j.payload)
+            pl["ai"] = b.get("ai") or pl.get("ai")
+            if pl.get("base") and not os.path.isdir(version_dir(j.aid, pl["base"])):
+                raise RuntimeError("The version this was based on no longer exists.")
+            return {"job": start_job(j.kind, j.aid, pl, j.title).public()}
         m = re.fullmatch(r"/api/jobs/(\w+)/cancel", p)
         if m:
             j = JOBS.get(m.group(1))
@@ -1336,6 +1353,17 @@ class H(BaseHTTPRequestHandler):
                 subprocess.Popen([blender_path(), os.path.join(vd, "model.blend")], env=clean_env(),
                                  creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
                 return {"ok": True}
+            if act == "rerun":
+                pl = read_json(os.path.join(vd, "request.json"))
+                meta = read_json(os.path.join(vd, "meta.json"), {}) or {}
+                if not pl:
+                    raise RuntimeError("This version was made before Beshy kept its brief, so it cannot be run again.")
+                if not os.path.isdir(version_dir(aid, pl.get("base", ""))):
+                    raise RuntimeError("The version this was based on (%s) no longer exists." % pl.get("base"))
+                pl["ai"] = b.get("ai")
+                kind = meta.get("kind") or pl.get("kind") or "revise"
+                job = start_job(kind, aid, pl, KIND_TITLES[kind] + " " + (load_asset(aid) or {}).get("name", aid))
+                return {"job": job.public()}
             if act == "refresh":
                 blend, glb = os.path.join(vd, "model.blend"), os.path.join(vd, "model.glb")
                 stale = os.path.getmtime(blend) > os.path.getmtime(glb) + 1 if os.path.exists(glb) else True

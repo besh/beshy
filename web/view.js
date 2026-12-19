@@ -43,6 +43,7 @@ export class View {
     this.matMatcap = new THREE.MeshMatcapMaterial({ matcap: makeMatcap(), color: 0xffffff });
     this.matNormal = new THREE.MeshNormalMaterial();
     this.spinning = false;
+    this.mixer = null; this.clips = []; this.playing = -1; this.clock = new THREE.Clock();
     this.checkerTex = makeChecker();
     this.matNoUV = new THREE.MeshBasicMaterial({ color: 0xff3d8b });
     this.hlMat = new THREE.MeshBasicMaterial({ color: 0xff9a1f, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
@@ -117,6 +118,9 @@ export class View {
     if (token !== this._token) return false;
     if (this.root) { this.scene.remove(this.root); disposeTree(this.root); }
     this.root = gltf.scene;
+    this.clips = gltf.animations || [];
+    this.mixer = this.clips.length ? new THREE.AnimationMixer(this.root) : null;
+    this.playing = -1;
     this.scene.add(this.root);
     this.root.updateMatrixWorld(true);
     this.root.traverse((o) => {
@@ -177,6 +181,23 @@ export class View {
       requestAnimationFrame(tick);
     };
     if (this.spinning) requestAnimationFrame(tick);
+  }
+
+  // Play one of the model's animation clips; -1 goes back to the pose the file was saved in.
+  playClip(i) {
+    if (!this.mixer) return;
+    this.mixer.stopAllAction();
+    this.playing = i >= 0 && this.clips[i] ? i : -1;
+    if (this.playing < 0) { this.request(); return; }
+    this.mixer.clipAction(this.clips[i]).reset().play();
+    this.clock.getDelta();
+    const mixer = this.mixer, tick = () => {
+      if (this.mixer !== mixer || this.playing !== i) return;
+      mixer.update(Math.min(this.clock.getDelta(), 0.1));
+      this.render();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
 
   getCam() {
