@@ -32,6 +32,14 @@ Claude Code or Codex installed and signed in.
   to get another result from the same brief.
 - Rigged models show an **Animation** picker in the viewport to play their clips.
 - Press **?** for the keyboard shortcuts.
+- **Kind of pass** (Review tab): fix only what you marked, **Refine** an early version to the next level
+  of detail, or **Polish** edges, shading and materials without changing shapes.
+- **Sketch views**: besides the free sketch you can draw flat Front, Side, Back and Top views; the AI
+  builds to match each one.
+- **Prepare for a game engine** (Retopology tab): **Make game-ready** stands the model on the ground at
+  the origin, applies transforms, tidies names and drops empty material slots. **Parts** splits a model
+  into separate objects by material instantly, or into named real-world parts with AI. FBX export has
+  Unreal and Unity presets.
 - **Rig** tab: ask for a skeleton (humanoid, four-legged or prop; plain, Unreal or Unity bone names)
   and animation clips (Idle, Walk, Run, Jump, Wave). Bones are drawn over the model and clips play in the viewport.
 - **Mesh health** (in the Retopology tab) checks for stray geometry, flipped faces, duplicate vertices,

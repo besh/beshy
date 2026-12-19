@@ -40,6 +40,7 @@ const S = {
     retopo: { goal: 'reduce', target: '', keepUV: true },
     uv: { method: 'auto', layout: 'atlas', margin: '8' },
     texture: { action: 'bake', res: '2048', mapBase: true, mapRough: true, mapMetal: true, mapNormal: true },
+    review: { pass: 'notes' },
     rig: { type: 'auto', naming: 'generic', aIdle: true, aWalk: true, aRun: false, aJump: false, aWave: false, keepRig: false },
   }, JSON.parse(localStorage.getItem('beshy.recipe') || '{}')), closed: JSON.parse(localStorage.getItem('beshy.closed') || '{}'),
 };
@@ -514,7 +515,7 @@ function renderVersions() {
     for (const v of a.versions) {
       const tip = [v.id, v.title, v.model ? `${v.model} (${v.effort})` : ''].filter(Boolean).join(' - ');
       h += `<div class="ver ${v.id === S.vid ? 'sel' : ''} ${S.compare && v.id === S.cmpVid && v.id !== S.vid ? 'cmp' : ''}" data-v="${v.id}" title="${esc(tip)}">
-        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex', rig: ' · rig', cleanup: ' · fix', agent: ' · agent' }[v.kind] || (v.variant && v.variant.n > 1 ? ` · T${v.variant.i}` : '')}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
+        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex', rig: ' · rig', cleanup: ' · fix', agent: ' · agent', gameready: ' · game', parts: ' · parts' }[v.kind] || (v.variant && v.variant.n > 1 ? ` · T${v.variant.i}` : '')}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
     }
     for (const j of activeJobsFor(a.id)) if (j.kind !== 'critique') h += `<div class="ver pending" title="${esc(j.phase || '')}"><div class="spin"></div><span>${esc(j.version)}</span></div>`;
   }
@@ -697,6 +698,7 @@ $('#right').addEventListener('input', (e) => {
   if (e.target.dataset.rc) {
     S.recipe[S.stage][e.target.dataset.rc] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     localStorage.setItem('beshy.recipe', JSON.stringify(S.recipe));
+    if (e.target.dataset.rc === 'pass') return renderRight();
   }
   if (e.target.dataset.pal !== undefined) { SK.palette[+e.target.dataset.pal] = e.target.value; savePalette(); }
   if (e.target.dataset.sk) { SK[e.target.dataset.sk] = e.target.value; if (['style', 'bevel', 'detail'].includes(e.target.dataset.sk)) localStorage.setItem('beshy.' + e.target.dataset.sk, e.target.value); }
@@ -724,6 +726,9 @@ $('#right').addEventListener('click', (e) => {
   }
   if (e.target.closest('#btnCheck')) return checkMesh();
   if (e.target.closest('#btnFix')) return fixMesh();
+  if (e.target.closest('#btnGame')) return toolVersion('gameready', 'game-ready pass done. Its summary says what changed.');
+  if (e.target.closest('#btnPartsMat')) return toolVersion('parts', 'split by material.');
+  if (e.target.closest('#btnPartsAI')) return partsAI().catch(fail);
   if (e.target.closest('#btnBatch')) return batchDialog();
   if (e.target.closest('#btnSend')) return sendRevision().catch(fail);
   if (e.target.closest('#btnHandoff')) return sendRevision(true).catch(fail);
@@ -755,7 +760,9 @@ function texThumb(image) {
 }
 function recipeCard() {
   const st = S.stage, r = S.recipe[st];
-  if (st === 'review') return '';
+  if (st === 'review') return `<div class="card"><div class="lbl">${ic('layers')} Kind of pass</div>
+    <select data-rc="pass" class="sel" style="width:100%;max-width:none">${[['notes', 'Fix what I marked'], ['refine', 'Refine: add the next level of detail everywhere'], ['polish', 'Polish: edges, shading and materials only']].map(([v, l]) => `<option value="${v}" ${v === r.pass ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <div class="dim" style="margin-top:6px">${{ notes: 'Only the things you marked or wrote change.', refine: 'For a blockout or early version: keeps the shape, adds real detail. Your notes still apply.', polish: 'Keeps every shape. Cleans up edges, shading and materials. Your notes still apply.' }[r.pass] || ''}</div></div>`;
   const stats = view.stats(), tris = stats.reduce((a, s) => a + s.tris, 0);
   const chk = (key, label) => `<label class="check"><input type="checkbox" data-rc="${key}" ${r[key] ? 'checked' : ''}> ${label}</label>`;
   const sel = (key, opts) => `<select data-rc="${key}">${opts.map(([v, l]) => `<option value="${v}" ${v === r[key] ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -767,7 +774,7 @@ function recipeCard() {
       <label class="field" style="margin-top:10px"><span>Goal</span>${sel('goal', [['reduce', 'Reduce the triangle count'], ['quads', 'Rebuild as clean quads']])}</label>
       <label class="field"><span>Target triangles</span><input data-rc="target" value="${esc(r.target)}" placeholder="${Math.round(tris / 2).toLocaleString()} (half)" inputmode="numeric"></label>
       <div class="pctrow">${[75, 50, 25, 10].map((p) => `<button class="btn small" data-pct="${p}">${p}%</button>`).join('')}</div>
-      ${chk('keepUV', 'Keep existing UVs and textures working')}</div>${healthCard()}`;
+      ${chk('keepUV', 'Keep existing UVs and textures working')}</div>${healthCard()}${toolsCard()}`;
   }
   if (st === 'uv') {
     const missing = stats.filter((s) => !s.uv);
@@ -805,7 +812,38 @@ function healthCard() {
     <button class="btn" id="btnCheck" style="margin-top:8px;width:100%" ${S.checking ? 'disabled' : ''}>${S.checking ? 'Checking...' : 'Check this mesh'}</button></div>`;
   const rows = (r.issues || []).map((i) => `<div class="statrow ${i.level === 'bad' ? 'bad' : i.level === 'info' ? 'info' : ''}" title="${esc((i.objects || []).join(', '))}"><span>${esc(i.text[0].toUpperCase() + i.text.slice(1))}</span><span>${i.count.toLocaleString()}</span></div>`).join('');
   return `${head}${rows || '<div class="statrow"><span>No problems found</span><span>OK</span></div>'}
-    ${r.fixable ? `<button class="btn" id="btnFix" style="margin-top:8px;width:100%" ${S.checking ? 'disabled' : ''}>${S.checking ? 'Fixing...' : 'Fix what can be fixed (new version)'}</button>` : ''}</div>`;
+    ${r.fixable ? `<button class="btn" id="btnFix" style="margin-top:8px;width:100%" ${S.checking ? 'disabled' : ''}>${S.checking ? 'Working...' : 'Fix what can be fixed (new version)'}</button>` : ''}</div>`;
+}
+function toolsCard() {
+  const n = view.stats().length, dis = S.checking ? 'disabled' : '';
+  return `<div class="card"><div class="lbl">${ic('cube')} Prepare for a game engine</div>
+    <div class="dim">Instant, no AI. Each makes a new version.</div>
+    <button class="btn" id="btnGame" style="margin-top:8px;width:100%" ${dis} title="Stands the model on the ground at the origin, applies transforms, tidies names and removes empty material slots">Make game-ready</button>
+    <div class="lbl" style="margin-top:14px">${ic('grid')} Parts</div>
+    <div class="dim">${n} object${n === 1 ? '' : 's'} now. Separate parts make notes, rigging and per-part edits more precise.</div>
+    <button class="btn" id="btnPartsMat" style="margin-top:8px;width:100%" ${dis}>Split by material (instant)</button>
+    <button class="btn" id="btnPartsAI" style="margin-top:6px;width:100%" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} Split into named parts with AI</button></div>`;
+}
+async function toolVersion(act, done) {
+  const a = S.asset, vid = S.vid;
+  if (!a || S.checking) return;
+  S.checking = true; renderRight();
+  try {
+    const j = await api(`/api/assets/${a.id}/versions/${vid}/${act}`, {});
+    await refreshAssets();
+    S.checking = false;
+    await selectAsset(a.id, j.version);
+    toast(`${j.version}: ${done}`, false, 8000);
+    return;
+  } catch (e) { fail(e); }
+  S.checking = false; renderRight();
+}
+async function partsAI() {
+  if (!S.asset || !S.vid) return;
+  if (!resolveTask('parts')) return settingsDialog(false);
+  const j = await api(`/api/assets/${S.asset.id}/revise`, { kind: 'parts', base: S.vid, shots: [], notes: [], preserve: S.preserve, instruction: S.instruction, recipe: {}, ai: aiPayload('parts') });
+  toast('The AI is dividing the model into named parts. It lands as a new version.');
+  watchJob(j.job);
 }
 async function checkMesh() {
   const k = hk(), a = S.asset, vid = S.vid;
@@ -860,7 +898,7 @@ function batchDialog() {
 }
 function recipePayload() {
   const st = S.stage;
-  if (st === 'review') return {};
+  if (st === 'review') return { pass: S.recipe.review.pass };
   const r = clone(S.recipe[st]);
   if (st === 'retopo') { const tris = view.stats().reduce((a, s) => a + s.tris, 0); r.target = parseInt(String(r.target).replace(/[^0-9]/g, ''), 10) || Math.round(tris / 2); }
   if (st === 'rig') r.clips = [['aIdle', 'Idle'], ['aWalk', 'Walk'], ['aRun', 'Run'], ['aJump', 'Jump'], ['aWave', 'Wave']].filter(([k]) => r[k]).map(([, n]) => n);
@@ -964,7 +1002,7 @@ async function watchJob(first) {
 async function sendRevision(handoff = false) {
   const a = S.asset, notes = liveNotes();
   if (!a || !S.vid) return;
-  if (S.stage === 'review' && !notes.length && !S.instruction.trim()) return toast('Mark something on the model or write an instruction first.', true);
+  if (S.stage === 'review' && S.recipe.review.pass === 'notes' && !notes.length && !S.instruction.trim()) return toast('Mark something on the model or write an instruction first.', true);
   if (!handoff && !resolveTask(STAGES[S.stage].task)) return settingsDialog(false);
   const saved = view.getCam(), groups = [];
   for (const n of notes) {
@@ -1051,13 +1089,14 @@ function applyCritique(j) {
 async function exportDialog(vid = S.vid) {
   const a = S.asset;
   if (!a || !vid) return;
-  let cur = null, busy = false, lods = localStorage.getItem('beshy.lods') === '1', fmt = localStorage.getItem('beshy.fmt') || 'fbx', name = `${a.name.replace(/[^\w\- ]+/g, '').trim().replace(/ +/g, '_') || a.id}_${vid}`;
+  let cur = null, busy = false, engine = localStorage.getItem('beshy.engine') || '', lods = localStorage.getItem('beshy.lods') === '1', fmt = localStorage.getItem('beshy.fmt') || 'fbx', name = `${a.name.replace(/[^\w\- ]+/g, '').trim().replace(/ +/g, '_') || a.id}_${vid}`;
   const go = async (p) => { try { cur = await api('/api/browse?path=' + encodeURIComponent(p)); draw(); } catch (e) { fail(e); } };
   const FM = [['fbx', 'FBX (Unreal, Unity)'], ['glb', 'GLB (glTF binary)'], ['obj', 'OBJ'], ['stl', 'STL (3D printing)'], ['blend', 'Blender file'], ['mp4', 'Turntable video (MP4)']];
   const draw = () => {
     const m = modal(`<div class="dhead" data-narrow>${ic('download')} Export ${esc(a.name)} ${vid}</div><div class="dsub">Writes a full-quality copy for use outside Beshy.</div>
       <div class="dbody"><div class="row"><label class="field grow"><span>Format</span><select id="xFmt">${FM.map(([v, l]) => `<option value="${v}" ${v === fmt ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="field grow"><span>File name</span><input id="xName" value="${esc(name)}" spellcheck="false"></label></div>
+      ${fmt === 'fbx' ? `<label class="field"><span>Set up for</span><select id="xEngine">${[['', 'Any tool'], ['unreal', 'Unreal Engine'], ['unity', 'Unity']].map(([v, l]) => `<option value="${v}" ${v === engine ? 'selected' : ''}>${l}</option>`).join('')}</select></label>` : ''}
       ${['fbx', 'glb', 'obj'].includes(fmt) ? `<label class="check" style="margin:0 0 10px"><input type="checkbox" id="xLods" ${lods ? 'checked' : ''}> Also write LOD files at 50%, 25% and 12% of the triangles (_LOD1, _LOD2, _LOD3)</label>` : ''}
       <div class="row" style="margin-bottom:8px"><button class="btn small" id="xUp" ${cur.parent === null ? 'disabled' : ''}>${ic('up')}</button>
         <input class="in" id="xPath" value="${esc(cur.path)}" placeholder="Choose a folder" spellcheck="false"></div>
@@ -1065,6 +1104,7 @@ async function exportDialog(vid = S.vid) {
       <div class="dfoot">${busy ? `<div class="spin"></div><span class="dim">${fmt === 'mp4' ? 'Rendering 180 frames in Blender, about a minute...' : 'Exporting...'}</span>` : `<span class="dim">Into: ${esc(cur.path || 'pick a folder')}</span>`}<div class="grow"></div>
         <button class="btn" id="xCancel">Cancel</button><button class="btn primary" id="xGo" ${cur.path && !busy ? '' : 'disabled'}>Export</button></div>`, { sticky: true });
     $('#xFmt', m).onchange = (e) => { fmt = e.target.value; if (fmt !== 'mp4') localStorage.setItem('beshy.fmt', fmt); draw(); };
+    if ($('#xEngine', m)) $('#xEngine', m).onchange = (e) => { engine = e.target.value; localStorage.setItem('beshy.engine', engine); };
     if ($('#xLods', m)) $('#xLods', m).onchange = (e) => { lods = e.target.checked; localStorage.setItem('beshy.lods', lods ? '1' : '0'); };
     $('#xName', m).oninput = (e) => { name = e.target.value; };
     $('#xUp', m).onclick = () => go(cur.parent);
@@ -1074,7 +1114,7 @@ async function exportDialog(vid = S.vid) {
     $('#xGo', m).onclick = async () => {
       busy = true; draw();
       try {
-        const body = { format: fmt, dir: cur.path, name: name.trim(), clay: S.mode === 'clay', lods: lods && ['fbx', 'glb', 'obj'].includes(fmt) ? [50, 25, 12] : [] };
+        const body = { format: fmt, dir: cur.path, name: name.trim(), clay: S.mode === 'clay', engine: fmt === 'fbx' ? engine : '', lods: lods && ['fbx', 'glb', 'obj'].includes(fmt) ? [50, 25, 12] : [] };
         let j = await api(`/api/assets/${a.id}/versions/${vid}/export`, body);
         if (j.exists) { if (!confirm(`${j.path} already exists. Replace it?`)) { busy = false; return draw(); } j = await api(`/api/assets/${a.id}/versions/${vid}/export`, { ...body, overwrite: true }); }
         closeModal(); toast('Exported to ' + j.path + (j.lods ? ` plus ${j.lods} LOD files beside it` : ''), false, 8000);
@@ -1088,7 +1128,7 @@ function versionMenu(vid) {
   const a = S.asset, v = a && a.versions.find((x) => x.id === vid);
   if (!v) return;
   const when = v.created ? new Date(v.created * 1000).toLocaleString() : '';
-  const kind = { import: 'Imported', revise: 'Revision', sketch: 'Built from sketch', retopo: 'Retopology', uv: 'UV unwrap', texture: 'Texture', rig: 'Rig', cleanup: 'Mesh cleanup', agent: 'Returned by an agent' }[v.kind] || '';
+  const kind = { import: 'Imported', revise: 'Revision', sketch: 'Built from sketch', retopo: 'Retopology', uv: 'UV unwrap', texture: 'Texture', rig: 'Rig', cleanup: 'Mesh cleanup', agent: 'Returned by an agent', gameready: 'Game-ready pass', parts: 'Split into parts' }[v.kind] || '';
   const m = modal(`<div class="dhead" data-narrow>${esc(a.name)} ${vid}</div>
     <div class="dsub">${esc([kind, v.base ? 'from ' + v.base : '', v.model ? `${v.model}, ${v.effort} effort` : '', v.seconds ? `${Math.round(v.seconds / 60) || 1} min` : '', when].filter(Boolean).join(' · '))}</div>
     <div class="dbody">${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
@@ -1189,7 +1229,17 @@ const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.g
   bevel: localStorage.getItem('beshy.bevel') || '45', detail: localStorage.getItem('beshy.detail') || '60', palette: JSON.parse(localStorage.getItem('beshy.palette') || '[]') };
 const savePalette = () => localStorage.setItem('beshy.palette', JSON.stringify(SK.palette));
 const sk = $('#sketchCanvas'), skx = sk.getContext('2d');
-let skTool = 'pencil', skDirty = false, skDown = null;
+let skTool = 'pencil', skDirty = false, skDown = null, skView = 'main';
+const skStore = {};   // view -> PNG data URL, for the views that are not on the canvas right now
+const SK_VIEWS = [['main', 'Sketch'], ['front', 'Front'], ['side', 'Side'], ['back', 'Back'], ['top', 'Top']];
+function skStash() { if (skDirty) skStore[skView] = sk.toDataURL('image/png'); else delete skStore[skView]; }
+function skSwitch(v) {
+  skStash();
+  skView = v;
+  sketchClear();
+  if (skStore[v]) sketchLoad(skStore[v]);
+  renderSketchSeg();
+}
 function sketchClear() { skx.fillStyle = '#f4ecdc'; skx.fillRect(0, 0, sk.width, sk.height); skDirty = false; }
 function sketchLoad(dataUrl) {
   const im = new Image();
@@ -1212,11 +1262,13 @@ sk.addEventListener('pointermove', (e) => {
   skx.beginPath(); skx.moveTo(skDown[0], skDown[1]); skx.lineTo(p[0], p[1]); skx.stroke();
   skDown = p; skDirty = true;
 });
-sk.addEventListener('pointerup', () => { skDown = null; });
+sk.addEventListener('pointerup', () => { skDown = null; renderSketchSeg(); });
 function renderSketchSeg() {
   $('#sketchSeg').innerHTML = [['pencil', 'pencil', 'Pencil'], ['red', 'pen', 'Red callout'], ['eraser', 'eraser', 'Eraser']]
     .map(([id, i, l]) => `<button data-sk="${id}" class="${skTool === id ? 'on' : ''}">${ic(i)} ${l}</button>`).join('');
+  $('#sketchViewSeg').innerHTML = SK_VIEWS.map(([id, l]) => `<button data-skv="${id}" class="${skView === id ? 'on' : ''}" title="${id === 'main' ? 'A free sketch from any angle' : 'A flat drawing of the ' + l.toLowerCase() + ' view. Optional: more views mean a more accurate model'}">${l}${skStore[id] || (id === skView && skDirty) ? ' •' : ''}</button>`).join('');
 }
+$('#sketchViewSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-skv]'); if (b && b.dataset.skv !== skView) skSwitch(b.dataset.skv); });
 $('#sketchSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-sk]'); if (b) { skTool = b.dataset.sk; renderSketchSeg(); } });
 $('#btnSketchClear').onclick = sketchClear;
 $('#btnSketchLoad').onclick = () => $('#sketchFile').click();
@@ -1246,9 +1298,10 @@ function renderSketchPanel() {
   renderJob();
 }
 async function sendSketch() {
-  if (!SK.prompt.trim() && !skDirty) return toast('Draw a sketch or describe what to build first.', true);
+  skStash();
+  if (!SK.prompt.trim() && !Object.keys(skStore).length) return toast('Draw a sketch or describe what to build first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skDirty ? sk.toDataURL('image/png') : null, ai: aiPayload('sketch') });
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), ai: aiPayload('sketch') });
   toast('Building. This usually takes several minutes.');
   await refreshAssets();
   watchJob(j.job);
@@ -1558,6 +1611,17 @@ async function selfTest() {
   }
   if (hp.get('ref') && S.asset && (S.asset.refs || []).length) setRefOverlay(S.asset.refs[0]);
   if (t === 'handoff') { S.instruction = 'Make the boots taller.'; return sendRevision(true); }
+  if (t === 'game') return toolVersion('gameready', 'done');
+  if (t === 'partsmat') return toolVersion('parts', 'done');
+  if (t === 'views') {
+    setCenter('sketch'); skx.strokeStyle = '#2a2724'; skx.lineWidth = 5;
+    skSwitch('front'); skx.strokeRect(520, 300, 360, 520); skx.strokeRect(640, 180, 120, 120); skDirty = true;
+    skSwitch('side'); skx.strokeRect(600, 300, 200, 520); skx.strokeRect(650, 180, 100, 120); skDirty = true;
+    skSwitch('top'); skx.beginPath(); skx.ellipse(700, 500, 180, 100, 0, 0, 7); skx.stroke(); skDirty = true;
+    renderSketchSeg();
+    if (hp.get('send')) { SK.name = 'View test'; SK.prompt = 'A simple toy robot: box body, cube head.'; S.ai.sketch = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' }; renderRight(); await sendSketch(); }
+    return;
+  }
   if (t === 'help') return helpDialog();
   // Clicks every control that is safe to click and reports script errors and controls that changed nothing.
   if (t === 'audit') {

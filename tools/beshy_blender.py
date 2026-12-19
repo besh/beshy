@@ -320,6 +320,8 @@ def cmd_export(a):
 def cmd_export_as(a):
     """Full-quality export for use outside Beshy (game engines, other tools). Optional LOD files beside it."""
     fmt, out = a["format"], os.path.abspath(a["out"])
+    global ENGINE
+    ENGINE = str(a.get("engine") or "")
     export_one(fmt, out)
     base, ext = os.path.splitext(out)
     for i, pct in enumerate(a.get("lods") or [], 1):
@@ -335,6 +337,9 @@ def cmd_export_as(a):
     print("BESHY_OK export_as", out)
 
 
+ENGINE = ""
+
+
 def export_one(fmt, out):
     has_anim = any(o.type == "ARMATURE" for o in bpy.context.scene.objects) and bool(bpy.data.actions)
     if fmt == "glb":
@@ -344,7 +349,14 @@ def export_one(fmt, out):
         except TypeError:
             bpy.ops.export_scene.gltf(filepath=out, export_format="GLB")
     elif fmt == "fbx":
-        bpy.ops.export_scene.fbx(filepath=out, use_selection=False, use_visible=True, apply_scale_options="FBX_SCALE_ALL",
+        extra = {}
+        if ENGINE == "unity":      # Unity wants unit scale baked and its own axes, or every import comes in rotated and x100
+            extra = dict(apply_scale_options="FBX_SCALE_UNITS", bake_space_transform=True, axis_forward="-Z", axis_up="Y")
+        elif ENGINE == "unreal":
+            extra = dict(apply_scale_options="FBX_SCALE_ALL", use_tspace=True, axis_forward="-Y", axis_up="Z")
+        else:
+            extra = dict(apply_scale_options="FBX_SCALE_ALL")
+        bpy.ops.export_scene.fbx(filepath=out, use_selection=False, use_visible=True, **extra,
                                  object_types={"MESH", "ARMATURE", "EMPTY"}, use_mesh_modifiers=True,
                                  mesh_smooth_type="FACE", add_leaf_bones=False, bake_anim=has_anim,
                                  path_mode="COPY", embed_textures=True)
@@ -417,6 +429,118 @@ def cmd_check(a):
     with open(a["out"], "w", encoding="utf8") as f:
         json.dump(rep, f)
     print("BESHY_OK check", len(rep["issues"]))
+
+
+def only(o):
+    for x in bpy.context.scene.objects:
+        x.select_set(False)
+    o.select_set(True)
+    bpy.context.view_layer.objects.active = o
+
+
+def cmd_gameready(a):
+    """Deterministic export hygiene: pivot on the ground, transforms applied, tidy names, no empty material slots."""
+    import re
+    sc = bpy.context.scene
+    done, notes = [], []
+    has_rig = any(o.type == "ARMATURE" for o in sc.objects)
+    ren = 0
+    for coll in (sc.objects, bpy.data.materials):
+        for x in list(coll):
+            n = re.sub(r"[^A-Za-z0-9_]+", "_", x.name).strip("_") or "Unnamed"
+            if n != x.name:
+                x.name = n
+                ren += 1
+    if ren:
+        done.append("renamed %d objects or materials to plain letters, digits and underscores" % ren)
+    slots = 0
+    for o in [o for o in sc.objects if o.type == "MESH"]:
+        before = len(o.material_slots)
+        only(o)
+        try:
+            bpy.ops.object.material_slot_remove_unused()
+        except Exception as e:
+            print("beshy: slots", o.name, e)
+        slots += before - len(o.material_slots)
+    if slots:
+        done.append("removed %d unused material slots" % slots)
+    lo, hi = scene_bounds()
+    off = Vector(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))
+    if off.length > 1e-4:
+        for o in [o for o in sc.objects if o.parent is None]:
+            o.matrix_world.translation = o.matrix_world.translation - off
+        bpy.context.view_layer.update()
+        done.append("moved the model so it stands on the ground, centred on the origin (it was off by %.3f, %.3f, %.3f m)" % tuple(off))
+    if has_rig:
+        notes.append("transforms were not applied because the model is rigged; applying them would break the skeleton")
+    else:
+        n = 0
+        for o in [o for o in sc.objects if o.type == "MESH" and o.data.users == 1]:
+            m = o.matrix_world
+            if o.parent is None and (m.translation.length > 1e-5 or any(abs(v - 1) > 1e-4 for v in o.scale)
+                                     or any(abs(v) > 1e-5 for v in o.rotation_euler)):
+                only(o)
+                try:
+                    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+                    n += 1
+                except Exception as e:
+                    notes.append("could not apply transforms on %s (%s)" % (o.name, e))
+        if n:
+            done.append("applied location, rotation and scale on %d object%s, so every pivot is at the ground centre" % (n, "" if n == 1 else "s"))
+    lo, hi = scene_bounds()
+    h = hi.z - lo.z
+    if h < 0.02 or h > 100:
+        notes.append("the model is %.3f m tall, which looks like a unit mistake; check its real size before exporting" % h)
+    rep = scene_report()
+    for i in rep["issues"]:
+        if i["key"] in ("no_uv", "flipped", "nonmanifold", "zero_faces", "neg_scale"):
+            notes.append("%s: %s (see Mesh health)" % (i["text"], format(i["count"], ",")))
+    summary = "Game-ready pass, no AI involved. " + ("\n\n" + "\n".join("- " + d[0].upper() + d[1:] for d in done) if done else "Nothing needed changing.")
+    if notes:
+        summary += "\n\nStill to look at:\n" + "\n".join("- " + x[0].upper() + x[1:] for x in notes)
+    summary += "\n\nSize: %.2f x %.2f x %.2f m, %s triangles." % (hi.x - lo.x, hi.y - lo.y, h, format(rep["tris"], ","))
+    bpy.ops.wm.save_mainfile()
+    with open(a["out"], "w", encoding="utf8") as f:
+        json.dump({"summary": summary}, f)
+    print("BESHY_OK gameready")
+
+
+def cmd_parts(a):
+    """Deterministic split: one object per material."""
+    sc = bpy.context.scene
+    made = []
+    for o in [o for o in sc.objects if o.type == "MESH" and len(o.material_slots) > 1]:
+        before = set(sc.objects)
+        only(o)
+        try:
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.mesh.separate(type="MATERIAL")
+            bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception as e:
+            print("beshy: separate", o.name, e)
+            continue
+        for p in [o] + [x for x in sc.objects if x not in before]:
+            only(p)
+            try:
+                bpy.ops.object.material_slot_remove_unused()
+            except Exception:
+                pass
+            mat = p.material_slots[0].material if p.material_slots and p.material_slots[0].material else None
+            if mat:
+                p.name = mat.name
+                p.data.name = mat.name
+            made.append((p.name, sum(len(f.vertices) - 2 for f in p.data.polygons)))
+    made.sort(key=lambda x: -x[1])
+    if made:
+        summary = ("Split by material, no AI involved: %d parts.\n\n" % len(made)
+                   + "\n".join("%s: %s triangles" % (n, format(t, ",")) for n, t in made[:40]))
+    else:
+        summary = "Nothing to split: no object uses more than one material."
+    bpy.ops.wm.save_mainfile()
+    with open(a["out"], "w", encoding="utf8") as f:
+        json.dump({"summary": summary}, f)
+    print("BESHY_OK parts")
 
 
 def cmd_cleanup(a):
@@ -623,7 +747,7 @@ def cmd_inspect(a):
 if __name__ == "__main__":
     cmd, a = parse_args()
     fn = {"import": cmd_import, "export": cmd_export, "export_as": cmd_export_as, "views": cmd_views,
-          "turntable": cmd_turntable, "check": cmd_check, "cleanup": cmd_cleanup, "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
+          "turntable": cmd_turntable, "check": cmd_check, "cleanup": cmd_cleanup, "gameready": cmd_gameready, "parts": cmd_parts, "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
     if not fn:
         raise SystemExit("beshy_blender: unknown command " + cmd)
     try:

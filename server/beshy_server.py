@@ -19,8 +19,8 @@ PORT = int(os.environ.get("BESHY_PORT", "47810"))
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODEL_EXT = (".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply")
 TASKS = {"revise": "Revise a model from review notes", "sketch": "Build a model from a sketch",
-         "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "rig": "Rig and animate", "critique": "Suggest review notes"}
-KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrapping", "texture": "Texturing", "rig": "Rigging", "sketch": "Building", "critique": "Reviewing"}
+         "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "rig": "Rig and animate", "parts": "Split into named parts", "critique": "Suggest review notes"}
+KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrapping", "texture": "Texturing", "rig": "Rigging", "parts": "Segmenting", "sketch": "Building", "critique": "Reviewing"}
 
 os.makedirs(ASSETS, exist_ok=True)
 LOCK = threading.RLock()
@@ -736,6 +736,40 @@ def task_section(kind, payload, stats):
                 "`UV_GRID` image), render the views, and look for stretching or uneven square sizes. Remove the checker and restore "
                 "the original materials before you finish.",
                 "- In SUMMARY.md say how many islands each object ended up with."]
+    if kind == "revise" and r.get("pass") == "refine":
+        return ["## Task: refine",
+                "This model is an earlier, simpler pass. Take it to the next level of detail everywhere, not only where there are notes:",
+                "- Keep the overall silhouette, proportions, scale and part layout. The artist approved those.",
+                "- Add the secondary forms a finished version of this object would have (panel breaks, seams, rims, straps, fasteners, "
+                "vents, stitching lines, layered thickness where sheets meet), then small tertiary details where the eye lands.",
+                "- Replace placeholder primitives with properly shaped parts; give thin shells real thickness; bevel hard edges so they "
+                "catch light; fix any intersecting or floating pieces.",
+                "- Bring materials up too: distinct materials per real-world material with sensible roughness and metallic values.",
+                "- Stay within roughly 3x the current triangle count unless a note says otherwise.",
+                "- In SUMMARY.md list what you added, part by part."]
+    if kind == "revise" and r.get("pass") == "polish":
+        return ["## Task: polish",
+                "Finish quality only. Do not change shapes, proportions or the part layout:",
+                "- Bevel or smooth edges that read as razor sharp, fix shading artefacts (bad smoothing, missing sharp edges, flipped normals), "
+                "close visible gaps and remove intersections that show.",
+                "- Tidy materials: consistent base colours, believable roughness and metallic values, no default grey left behind.",
+                "- Clean up the scene: sensible object names, applied scale, no stray or hidden leftover geometry.",
+                "- Before and after renders from the same cameras should show the same object, just better finished."]
+    if kind == "parts":
+        return ["## Task: split into named parts",
+                "Divide the model into separate mesh objects, one per real-world part, each with a clear name an artist would use "
+                "(for a character: Head, Hair, Helmet, Torso, Arm_L, Arm_R, Hand_L, Hand_R, Belt, Leg_L, Leg_R, Boot_L, Boot_R; for a prop: "
+                "Body, Lid, Handle, Wheel_FL and so on).",
+                "- Decide the parts from the geometry: loose islands, material borders, position, size and left / right symmetry. Group small "
+                "pieces (buttons, buckles, eyes, straps) with the part they sit on rather than leaving hundreds of tiny objects. Aim for "
+                "roughly 6 to 25 parts.",
+                "- Use _L and _R for mirrored parts (the model's own left and right; it faces -Y).",
+                "- Do not move, reshape, re-material or re-UV anything. The combined model must look exactly the same as before; compare renders.",
+                "- Keep modifiers, vertex groups, shape keys and any armature working on every part. Keep each part's origin where the "
+                "original object's origin was.",
+                "- To check your work, render the views with each part given a temporary distinct flat colour, look for pieces assigned "
+                "to the wrong part, then restore the real materials.",
+                "- In SUMMARY.md list every part with its triangle count."]
     if kind == "rig":
         clips = [str(c) for c in (r.get("clips") or []) if str(c).strip()]
         typ = {"humanoid": "It is a humanoid biped: root, pelvis, 2-3 spine bones, neck, head, clavicle / upper arm / forearm / hand per side "
@@ -919,6 +953,19 @@ def write_sketch_brief(d, asset, payload, blender, ver):
     if has_sketch:
         L.append("- `input/sketch.png` - the artist's sketch. Handwritten words and arrows on it are instructions, "
                  "not geometry. Match its silhouette and proportions.")
+    views = []
+    for k, label in (("front", "FRONT"), ("side", "SIDE (seen from the object's right)"), ("back", "BACK"), ("top", "TOP")):
+        data = (payload.get("views") or {}).get(k)
+        if data:
+            save_data_url(data, os.path.join(inp, "view_%s.png" % k))
+            views.append(k)
+            L.append("- `input/view_%s.png` - the artist's flat drawing of the %s view of the same object." % (k, label))
+    if views:
+        L += ["", "## Matching the drawn views",
+              "The view drawings are orthographic outlines of one object. Build so that each matches: after blocking the model in, render "
+              "the same views with the Beshy tool (%s) and compare outline, proportions and where parts sit against each drawing. "
+              "Where two drawings disagree, trust the front view for widths and heights and the side view for depths, and say so in the summary."
+              % ", ".join(views)]
     for fn in refs:
         L.append("- `input/%s` - reference / concept art for style and detail." % fn)
     L += ["", "## What to build", (payload.get("prompt") or "").strip() or "The object shown in the sketch."]
@@ -1467,7 +1514,7 @@ class H(BaseHTTPRequestHandler):
                 if b.get("force") or not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(blend):
                     blender_run(blend, "check", {"out": out})
                 return {"report": read_json(out, {})}
-            if act == "cleanup":
+            if act in ("cleanup", "gameready", "parts"):
                 with LOCK:
                     nv = next_version_id(aid)
                     nd = version_dir(aid, nv)
@@ -1475,11 +1522,13 @@ class H(BaseHTTPRequestHandler):
                 try:
                     nb = os.path.join(nd, "model.blend")
                     shutil.copy2(os.path.join(vd, "model.blend"), nb)
-                    rep = os.path.join(nd, "cleanup.json")
-                    blender_run(nb, "cleanup", {"out": rep})
+                    rep = os.path.join(nd, act + ".json")
+                    blender_run(nb, act, {"out": rep})
                     r = read_json(rep, {}) or {}
-                    finish_version(aid, nv, {"kind": "cleanup", "base": vid, "title": "Mesh cleanup",
-                                             "summary": r.get("summary") or "Mesh cleaned up."})
+                    finish_version(aid, nv, {"kind": act, "base": vid,
+                                             "title": {"cleanup": "Mesh cleanup", "gameready": "Game-ready pass",
+                                                       "parts": "Split by material"}[act],
+                                             "summary": r.get("summary") or "Done."})
                 except Exception:
                     shutil.rmtree(nd, ignore_errors=True)
                     raise
@@ -1526,7 +1575,8 @@ class H(BaseHTTPRequestHandler):
                                  "clay": 1 if b.get("clay") else 0}, timeout=1500)
                 else:
                     lods = [int(x) for x in (b.get("lods") or []) if 1 <= int(x) < 100][:4] if fmt in ("fbx", "glb", "obj") else []
-                    blender_run(os.path.join(vd, "model.blend"), "export_as", {"format": fmt, "out": out, "lods": lods},
+                    blender_run(os.path.join(vd, "model.blend"), "export_as",
+                                {"format": fmt, "out": out, "lods": lods, "engine": str(b.get("engine") or "")},
                                 timeout=1200)
                     if lods:
                         s = load_settings()
