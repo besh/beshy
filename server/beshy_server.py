@@ -18,7 +18,9 @@ SETTINGS_PATH = os.path.join(WORK, "settings.json")
 PORT = int(os.environ.get("BESHY_PORT", "47810"))
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODEL_EXT = (".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply")
-TASKS = {"revise": "Revise a model from review notes", "sketch": "Build a model from a sketch"}
+TASKS = {"revise": "Revise a model from review notes", "sketch": "Build a model from a sketch",
+         "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "critique": "Suggest review notes"}
+KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrapping", "texture": "Texturing", "sketch": "Building", "critique": "Reviewing"}
 
 os.makedirs(ASSETS, exist_ok=True)
 LOCK = threading.RLock()
@@ -77,6 +79,7 @@ DEFAULT_SETTINGS = {
     "providers": {},   # id -> {model, effort}  (that subscription's own defaults)
     "tasks": {k: {"provider": "", "model": "", "effort": ""} for k in TASKS},
     "lastBrowse": "",
+    "lastExport": "",
 }
 
 
@@ -436,7 +439,22 @@ class Job:
         self.proc = None
         self.cancel = False
         self.provider = self.model = self.effort = ""
+        self.dir = ""
+        self.result = None
         JOBS[self.id] = self
+
+    def preview(self):
+        """Newest check render the agent has made, so the UI can show work in progress."""
+        try:
+            cd = os.path.join(self.dir, "checks")
+            best = max((e for e in os.scandir(cd) if e.name.lower().endswith(".png") and e.stat().st_size > 2000),
+                       key=lambda e: e.stat().st_mtime, default=None)
+            if not best or time.time() - best.stat().st_mtime < 0.7:
+                return ""
+            rel = os.path.relpath(best.path, ASSETS).replace(os.sep, "/")
+            return "/files/%s?t=%d" % (urllib.parse.quote(rel), best.stat().st_mtime)
+        except Exception:
+            return ""
 
     def say(self, kind, text):
         text = (text or "").strip()
@@ -455,6 +473,7 @@ class Job:
                     "status": self.status, "phase": self.phase, "error": self.error,
                     "elapsed": round((self.ended or time.time()) - self.started),
                     "provider": self.provider, "model": self.model, "effort": self.effort,
+                    "preview": self.preview() if self.status == "agent" else "", "result": self.result,
                     "log": self.log[since:], "logLen": len(self.log)}
 
 
@@ -473,6 +492,22 @@ def short(s, n=220):
     return s if len(s) <= n else s[:n] + " ..."
 
 
+def pretty_cmd(job, c):
+    """Make an agent's shell command readable in the job log."""
+    c = " ".join(str(c).split())
+    for d in (job.dir, job.dir.replace("\\", "/"), job.dir.replace("\\", "\\\\")):
+        if d:
+            c = c.replace('"%s"' % d, ".").replace(d, ".")
+    c = re.sub(r'"?[A-Za-z]:[^"]*?blender\.exe"?', "blender", c, flags=re.I)
+    c = re.sub(r'"?[A-Za-z]:[^" ]*?beshy_blender\.py"?', "beshy_blender.py", c, flags=re.I)
+    c = re.sub(r"^cd \.\s*(&&|;)\s*", "", c)
+    c = re.sub(r"\s*2>&1\s*\|\s*(tail|head)[^|;&]*", "", c)
+    m = re.match(r"cat > (\S+) <<", c)
+    if m:
+        return "Write script " + m.group(1)
+    return short(c, 170)
+
+
 def parse_claude_line(job, line, state):
     try:
         ev = json.loads(line)
@@ -485,8 +520,13 @@ def parse_claude_line(job, line, state):
                 job.say("ai", c.get("text"))
             elif c.get("type") == "tool_use":
                 inp = c.get("input") or {}
-                what = inp.get("command") or inp.get("file_path") or inp.get("pattern") or inp.get("description") or ""
-                job.say("tool", "%s  %s" % (c.get("name"), short(what)))
+                if inp.get("command"):
+                    job.say("tool", pretty_cmd(job, inp["command"]))
+                else:
+                    what = inp.get("file_path") or inp.get("pattern") or inp.get("description") or ""
+                    if job.dir and str(what).lower().startswith(job.dir.lower()):
+                        what = str(what)[len(job.dir):].lstrip("\\/")
+                    job.say("tool", "%s  %s" % (c.get("name"), short(what)))
     elif t == "result":
         state["result"] = ev.get("result") or ""
         if ev.get("is_error"):
@@ -508,7 +548,7 @@ def parse_codex_line(job, line, state):
         elif it == "command_execution" and t == "item.started":
             c = str(item.get("command") or "")
             c = re.sub(r'^"?[^"]*?(powershell|pwsh|cmd|bash)(\.exe)?"?\s+(-NoProfile\s+)?(-Command|/c|-lc|-c)\s+', "", c, flags=re.I)
-            job.say("tool", "Run  " + short(c.replace("\\\\", "\\").strip("'\"")))
+            job.say("tool", pretty_cmd(job, c.replace("\\\\", "\\").strip("'\"")))
         elif it in ("file_change", "patch_apply") and t == "item.completed":
             ch = item.get("changes") or []
             job.say("tool", "Edit  " + short(", ".join(str(c.get("path", "")) for c in ch if isinstance(c, dict))))
@@ -635,7 +675,88 @@ text for a non-programmer: no markdown symbols, no code, no material or node nam
 """
 
 
-def write_revise_brief(d, asset, base_vid, payload, blender, ver):
+def task_section(kind, payload, stats):
+    """The stage-specific part of the brief (Retopology / UV / Texture tabs)."""
+    r = payload.get("recipe") or {}
+    tris = int((stats or {}).get("triangles") or 0)
+    if kind == "retopo":
+        try:
+            target = int(float(r.get("target") or 0))
+        except ValueError:
+            target = 0
+        target = target or max(tris // 2, 1)
+        L = ["## Task: retopology",
+             "The model currently has about %s triangles. Bring it to about **%s triangles** (within 10%%)." % (format(tris, ","), format(target, ","))]
+        if r.get("goal") == "quads":
+            L += ["Rebuild it as clean, mostly-quad topology with sensible edge flow (loops around eyes, mouth, joints and anywhere "
+                  "that deforms), not just a decimated triangle soup. QuadriFlow (`bpy.ops.object.quadriflow_remesh`) or a voxel remesh "
+                  "followed by Shrinkwrap onto the original is a reasonable start; clean up the result by script."]
+        else:
+            L += ["Reduce the count while keeping the shape: lower or apply Subdivision / Bevel levels first where modifiers are the "
+                  "cause, then Decimate (collapse, planar or un-subdivide as suits each part), limited dissolve on flat areas, "
+                  "and merge by distance."]
+        L += ["- The silhouette and proportions must survive. Render clay views before and after from the same cameras and compare; "
+              "differences should be hard to spot at normal viewing size.",
+              "- Spend triangles where the silhouette curves and where the mesh bends; strip them from flat and hidden areas.",
+              "- Keep objects separate as they are, with their names, origins and material assignments. No holes, flipped normals "
+              "or shading artefacts; recalculate normals and re-check smooth shading.",
+              "- If the mesh is rigged or has shape keys, keep them working (transfer weights from the original with a Data Transfer "
+              "modifier if you rebuild a mesh)."]
+        L.append("- Keep the existing UVs and textures usable (use UV-preserving options, or transfer UVs from the original)."
+                 if r.get("keepUV", True) else "- UVs may be discarded; finish with a fresh `smart_project` unwrap on anything you rebuilt.")
+        L.append("- In SUMMARY.md give the triangle count before and after for each object.")
+        return L
+    if kind == "uv":
+        method = {"smart": "Use Smart UV Project (angle-based islands). Tune the angle limit so islands are sensible, not confetti.",
+                  "seams": "Mark seams by script along natural breaks (hard edges, hidden sides, material borders, where a real object "
+                           "would have a seam) and unwrap with `bpy.ops.uv.unwrap` so islands are large and low-distortion.",
+                  }.get(r.get("method"), "Choose per part: seam-based unwrap for organic or prominent parts, Smart UV Project for hard-surface "
+                                         "or minor parts.")
+        layout = ("Pack every object into ONE shared 0-1 UV square (a single atlas for the whole asset); join nothing, just select all "
+                  "meshes in multi-object edit mode before packing." if r.get("layout", "atlas") == "atlas"
+                  else "Give each object its own 0-1 UV square.")
+        return ["## Task: UV unwrap", "Create clean UVs for every mesh in the model (replace the active UV map; name it `UVMap`).",
+                "- " + method, "- " + layout,
+                "- Scale islands to a uniform texel density (`bpy.ops.uv.average_islands_scale`), then pack with a margin of about "
+                "%s px at 2048 (`bpy.ops.uv.pack_islands`, margin = px / 2048)." % (r.get("margin") or 8),
+                "- No overlapping islands (mirrored overlaps only if the note asks), nothing outside 0-1, no badly stretched islands. "
+                "Apply modifiers that change topology first if their result is what gets exported.",
+                "- Do not change the mesh shape, object names or materials. If existing image textures depend on the old UVs, say so in "
+                "the summary rather than silently breaking them.",
+                "- To check your work, temporarily give the meshes a checker material (an Image Texture node with a generated "
+                "`UV_GRID` image), render the views, and look for stretching or uneven square sizes. Remove the checker and restore "
+                "the original materials before you finish.",
+                "- In SUMMARY.md say how many islands each object ended up with."]
+    if kind == "texture":
+        res = int(r.get("res") or 2048)
+        maps = r.get("maps") or {}
+        want = [n for k, n in (("base", "base colour"), ("rough", "roughness"), ("metal", "metallic"), ("normal", "normal")) if maps.get(k, True)]
+        L = ["## Task: texture"]
+        if r.get("action") == "paint":
+            L += ["Author the surface look described in the notes and instruction: build it as procedural shader nodes on each material "
+                  "(colour variation, edge wear from Geometry > Pointiness, cavity dirt, roughness breakup, bump for micro detail), "
+                  "check it in lit renders against the reference, and then bake it to image textures as described below."]
+        else:
+            L += ["Bake each material's current look into image textures so the model looks the same outside Blender "
+                  "(the Beshy viewport, glTF, game engines). Do not redesign the look."]
+        L += ["- Maps to produce, at %d x %d: %s." % (res, res, ", ".join(want) or "base colour"),
+              "- Baking needs non-overlapping UVs inside 0-1. If a mesh has none (or they overlap), make them first with "
+              "Smart UV Project plus pack.",
+              "- Bake with Cycles (`scene.render.engine = 'CYCLES'`, 8-16 samples, GPU if available). Base colour: bake type DIFFUSE "
+              "with only the colour pass (no direct or indirect light). Roughness: ROUGHNESS. Normal: NORMAL (tangent space). "
+              "Metallic: temporarily plug the metallic value into an Emission shader and bake EMIT. Add a bake margin of 8+ px.",
+              "- One texture set per object (or per material if an object's materials would not fit one set sensibly). "
+              "Name images `<Object>_BaseColor`, `_Roughness`, `_Metallic`, `_Normal`; set non-colour maps to Non-Color.",
+              "- Rewire each material so its Principled BSDF reads the baked images through Image Texture nodes (normal through a "
+              "Normal Map node). Leave the old procedural nodes in the tree, disconnected, so the source look is not lost.",
+              "- Pack every image into model.blend (`image.pack()`), then save. Nothing may reference files on disk.",
+              "- Verify: render lit views before and after. The baked model must match the original look closely; fix seams, black "
+              "patches or lost detail before finishing."]
+        return L
+    return []
+
+
+def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise"):
     inp = os.path.join(d, "input")
     os.makedirs(inp, exist_ok=True)
     shots = payload.get("shots") or []
@@ -654,9 +775,14 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver):
     for fn in asset.get("refs", []):
         shutil.copy2(os.path.join(rd, fn), os.path.join(inp, fn))
         refs.append(fn)
-    L = ["# Beshy revision brief", "",
-         "An artist reviewed the 3D model **%s** (version %s) and marked it up. Revise the model so every note is "
-         "addressed, without disturbing anything else." % (asset["name"], base_vid), "",
+    base_meta = next((v for v in asset.get("versions", []) if v["id"] == base_vid), {})
+    intro = ("An artist reviewed the 3D model **%s** (version %s) and marked it up. Revise the model so every note is "
+             "addressed, without disturbing anything else." % (asset["name"], base_vid))
+    if kind != "revise":
+        intro = ("Carry out the %s task described below on the 3D model **%s** (version %s). The artist may also have marked "
+                 "up the model; treat their notes as extra requirements for this task. Change nothing the task does not need."
+                 % (TASKS[kind].lower(), asset["name"], base_vid))
+    L = ["# Beshy %s brief" % ("revision" if kind == "revise" else TASKS[kind].lower()), "", intro, "",
          "## Files in this folder",
          "- `model.blend` - the model. Edit it in place and save back to this exact file.",
          ]
@@ -665,10 +791,14 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver):
         L.append("- `input/shot_%d_clean.png` - the same camera without markup." % i)
     for fn in refs:
         L.append("- `input/%s` - reference / concept art. This is the target look." % fn)
-    L += ["", "Look at every image above before you change anything.", "", "## The artist's notes"]
+    L += ["", "Look at every image above before you change anything.", ""]
+    sect = task_section(kind, payload, base_meta.get("stats"))
+    if sect:
+        L += sect + [""]
+    L.append("## The artist's notes")
     notes = payload.get("notes") or []
     if not notes:
-        L.append("(No marks were drawn; follow the overall instruction.)")
+        L.append("(No marks were drawn; follow the %s.)" % ("overall instruction" if kind == "revise" else "task above"))
     for n in notes:
         bits = []
         a = n.get("anchor") or {}
@@ -721,8 +851,30 @@ def write_sketch_brief(d, asset, payload, blender, ver):
     L += ["", "## What to build", (payload.get("prompt") or "").strip() or "The object shown in the sketch."]
     if payload.get("height"):
         L.append("\nOverall height: about %s cm (model it at real scale; 1 Blender unit = 1 m)." % payload["height"])
+    style = []
     if (payload.get("style") or "").strip():
-        L += ["", "## Style", payload["style"].strip()]
+        style.append(payload["style"].strip())
+    try:
+        bevel = int(payload.get("bevel", -1))
+    except (TypeError, ValueError):
+        bevel = -1
+    if bevel >= 0:
+        style.append("Corner radius: %s (the artist set %d on a 0-100 scale, where 0 is razor sharp and 100 is pillow soft)."
+                     % (("crisp, small bevels" if bevel < 25 else "clearly rounded edges" if bevel < 60 else "very soft, chunky rounded edges"), bevel))
+    try:
+        detail = int(payload.get("detail", -1))
+    except (TypeError, ValueError):
+        detail = -1
+    if detail >= 0:
+        style.append("Level of detail: %s (the artist set %d on a 0-100 scale, where 0 is a bare blockout and 100 is every small detail modelled)."
+                     % (("a simple blockout of the main forms only" if detail < 25 else "main and secondary forms, few small details"
+                         if detail < 60 else "fully detailed, including small parts, panel lines and fasteners"), detail))
+    pal = [c for c in (payload.get("palette") or []) if re.fullmatch(r"#[0-9a-fA-F]{6}", str(c))]
+    if pal:
+        style.append("Colour palette, most used first (sRGB hex; convert to linear for Blender base colours): " + ", ".join(pal) +
+                     ". Build the materials from these colours.")
+    if style:
+        L += ["", "## Style"] + ["- " + x for x in style]
     L += ["", "## How to build it",
           "- Decompose the asset into separate, sensibly named meshes parented to one root Empty named after the asset.",
           "- Put the model on the ground: lowest point at Z = 0, centred on X/Y, front facing -Y.",
@@ -737,8 +889,65 @@ def write_sketch_brief(d, asset, payload, blender, ver):
         f.write("\n".join(L))
 
 
+def write_critique_brief(d, asset, base_vid, blender, ver):
+    inp = os.path.join(d, "input")
+    os.makedirs(inp, exist_ok=True)
+    refs = []
+    rd = os.path.join(asset_dir(asset["id"]), "refs")
+    for fn in asset.get("refs", []):
+        shutil.copy2(os.path.join(rd, fn), os.path.join(inp, fn))
+        refs.append(fn)
+    L = ["# Beshy critique brief", "",
+         "You are an experienced art lead reviewing the 3D model **%s** (version %s) before it goes into a game. "
+         "Find what most needs fixing and write it up as review notes. Do NOT modify `model.blend`." % (asset["name"], base_vid), "",
+         "## Files in this folder", "- `model.blend` - the model to review (read only)."]
+    for fn in refs:
+        L.append("- `input/%s` - reference / concept art. This is the target look; judge the model against it." % fn)
+    L += ["", "## How to review",
+          "1. Inspect the scene, then render lit views and clay views (see Tools) and look at every image.",
+          "2. Judge, in this order: silhouette and proportions%s; primary and secondary forms; places where parts intersect, "
+          "float or leave gaps; shading artefacts, pinching and missing bevels; how the materials read; anything that would "
+          "look wrong in a game at normal viewing distance." % (" against the reference" if refs else ""),
+          "3. Render closer shots of anything suspicious before you call it a problem (pass your own cameras with `cams=`: a JSON "
+          "list of {name, location, target, fov, aspect}).",
+          "", "## What to write",
+          "Write `notes.json`: a JSON array of at most 8 notes, most important first. Each note is",
+          '`{"text": "...", "object": "ExactObjectName", "point": [x, y, z]}`',
+          "- `text`: one or two sentences a modeller can act on. Say what is wrong and what it should be instead. No vague praise or "
+          "generic advice.",
+          "- `object`: the exact name of the Blender object it is on.",
+          "- `point`: a world-space position ON the surface where the problem is (Z up). Get it from real geometry: take the world "
+          "position of a vertex of that object nearest the spot you mean. Do not guess coordinates.",
+          "Only report real problems you can see in your renders. Fewer good notes beat eight weak ones; an empty array is fine if "
+          "the model is ready.", "",
+          tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % BTOOL, shots="", cams=""),
+          "## Rules", "- Blender units are metres, Z is up, and the model's front faces -Y.",
+          "- Never save model.blend. Do not touch files outside this folder. Do not launch the Blender UI.",
+          "- Blender prints a lot to the console; pipe it through `tail` so you only read the end.", "",
+          "## When you are done", "Also write SUMMARY.md: two or three plain sentences with your overall verdict. No markdown symbols."]
+    with open(os.path.join(d, "BRIEF.md"), "w", encoding="utf8") as f:
+        f.write("\n".join(L))
+
+
+def read_critique(d):
+    notes = read_json(os.path.join(d, "notes.json"), None)
+    if not isinstance(notes, list):
+        raise RuntimeError("The agent did not produce any notes.")
+    out = []
+    for n in notes[:8]:
+        if not isinstance(n, dict) or not str(n.get("text") or "").strip():
+            continue
+        p = n.get("point")
+        try:
+            p = [float(p[0]), float(p[1]), float(p[2])]
+        except Exception:
+            p = None
+        out.append({"text": str(n["text"]).strip(), "object": str(n.get("object") or ""), "point": p})
+    return out
+
+
 def job_thread(job, payload):
-    d = version_dir(job.aid, job.vid)
+    d = job.dir
     ok = False
     try:
         job.status, job.phase = "preparing", "Preparing files"
@@ -749,18 +958,35 @@ def job_thread(job, payload):
         job.provider, job.model, job.effort = provider["name"], model, effort
         os.makedirs(d, exist_ok=True)
         blend = os.path.join(d, "model.blend")
-        if job.kind == "revise":
-            base = payload["base"]
-            shutil.copy2(os.path.join(version_dir(job.aid, base), "model.blend"), blend)
-            write_revise_brief(d, asset, base, payload, blender, ver)
-        else:
+        if job.kind == "sketch":
             blender_run(None, "import", {"src": "", "out": blend})
             write_sketch_brief(d, asset, payload, blender, ver)
+        elif job.kind == "critique":
+            shutil.copy2(os.path.join(version_dir(job.aid, payload["base"]), "model.blend"), blend)
+            write_critique_brief(d, asset, payload["base"], blender, ver)
+        else:
+            base = payload["base"]
+            shutil.copy2(os.path.join(version_dir(job.aid, base), "model.blend"), blend)
+            write_revise_brief(d, asset, base, payload, blender, ver, job.kind)
         before = sha(blend)
         job.status = "agent"
         job.phase = "%s is working in Blender" % provider["name"]
         job.say("sys", "%s - %s, %s effort" % (provider["via"], model, effort))
         result = run_agent(job, d, provider, model, effort)
+        if job.kind == "critique":
+            job.result = {"notes": read_critique(d), "base": payload["base"]}
+            sp = os.path.join(d, "SUMMARY.md")
+            if os.path.exists(sp):
+                with open(sp, "r", encoding="utf8", errors="replace") as f:
+                    job.result["summary"] = f.read().strip()
+            try:
+                os.remove(blend)
+            except OSError:
+                pass
+            ok = True
+            job.status, job.phase = "done", "Done"
+            job.say("sys", "%d note%s suggested." % (len(job.result["notes"]), "" if len(job.result["notes"]) == 1 else "s"))
+            return
         if sha(blend) == before:
             raise RuntimeError("The agent finished without changing the model. " + short(result, 400))
         job.status, job.phase = "exporting", "Rendering the new version"
@@ -771,7 +997,9 @@ def job_thread(job, payload):
                 summary = f.read().strip()
         meta = {"kind": job.kind, "base": payload.get("base", ""), "provider": provider["id"], "model": model,
                 "effort": effort, "summary": summary or result,
-                "title": (payload.get("instruction") or payload.get("prompt") or "").strip()[:80],
+                "title": " - ".join(x for x in (TASKS[job.kind] if job.kind in ("retopo", "uv", "texture") else "",
+                                                (payload.get("instruction") or payload.get("prompt") or "").strip()[:80]) if x),
+                "recipe": payload.get("recipe") or {},
                 "notes": [{"n": n.get("n"), "text": n.get("text", "")} for n in payload.get("notes", [])],
                 "instruction": payload.get("instruction", ""), "seconds": round(time.time() - job.started)}
         finish_version(job.aid, job.vid, meta)
@@ -786,7 +1014,7 @@ def job_thread(job, payload):
         log("job failed", job.id, traceback.format_exc())
     finally:
         job.ended = time.time()
-        if not ok and os.path.isdir(d):
+        if not ok and os.path.isdir(d) and job.kind != "critique":
             # keep the evidence, but out of the version list
             try:
                 fail = os.path.join(asset_dir(job.aid), "failed")
@@ -805,9 +1033,14 @@ def start_job(kind, aid, payload, title):
             if j.aid == aid and j.status in ("queued", "preparing", "agent", "exporting"):
                 raise RuntimeError("This asset already has a revision in progress.")
         resolve_task(kind, payload.get("ai"))  # fail fast with a readable message
-        vid = next_version_id(aid)
-        os.makedirs(version_dir(aid, vid), exist_ok=True)
-        job = Job(kind, aid, vid, title)
+        if kind == "critique":
+            job = Job(kind, aid, payload["base"], title)
+            job.dir = os.path.join(asset_dir(aid), "critiques", job.id)
+        else:
+            vid = next_version_id(aid)
+            job = Job(kind, aid, vid, title)
+            job.dir = version_dir(aid, vid)
+        os.makedirs(job.dir, exist_ok=True)
     threading.Thread(target=job_thread, args=(job, payload), daemon=True).start()
     return job
 
@@ -866,7 +1099,8 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        extra = dict(extra or {})
+        self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -876,12 +1110,13 @@ class H(BaseHTTPRequestHandler):
     def send_json(self, obj, code=200):
         self.send_bytes(code, json.dumps(obj).encode("utf8"))
 
-    def send_file(self, path):
+    def send_file(self, path, cache=False):
         if not os.path.isfile(path):
             return self.send_json({"error": "not found"}, 404)
         with open(path, "rb") as f:
             body = f.read()
-        self.send_bytes(200, body, MIME.get(os.path.splitext(path)[1].lower(), "application/octet-stream"))
+        self.send_bytes(200, body, MIME.get(os.path.splitext(path)[1].lower(), "application/octet-stream"),
+                        {"Cache-Control": "private, max-age=86400"} if cache else None)
 
     def guard(self, write):
         host = (self.headers.get("Host") or "").split(":")[0]
@@ -932,7 +1167,7 @@ class H(BaseHTTPRequestHandler):
                 full = os.path.abspath(os.path.join(ASSETS, rel))
                 if not full.startswith(os.path.abspath(ASSETS) + os.sep):
                     return self.send_json({"error": "forbidden"}, 403)
-                return self.send_file(full)
+                return self.send_file(full, cache="t" in q)
             rel = "index.html" if p in ("/", "") else p.lstrip("/")
             full = os.path.abspath(os.path.join(WEB, rel))
             if not full.startswith(os.path.abspath(WEB) + os.sep):
@@ -965,7 +1200,7 @@ class H(BaseHTTPRequestHandler):
             return public_state(force=True)
         if p == "/api/settings":
             s = load_settings()
-            for k in ("onboarded", "blender", "defaultProvider", "providers", "lastBrowse"):
+            for k in ("onboarded", "blender", "defaultProvider", "providers", "lastBrowse", "lastExport"):
                 if k in b:
                     s[k] = b[k]
             for t, tv in (b.get("tasks") or {}).items():
@@ -983,6 +1218,30 @@ class H(BaseHTTPRequestHandler):
             s["lastBrowse"] = os.path.dirname(b["path"])
             save_settings(s)
             return {"asset": import_asset(b["path"], b.get("name", ""), b.get("folder", ""))}
+        if p == "/api/assets/upload":
+            fn = os.path.basename(str(b.get("filename") or "model.glb"))
+            if not fn.lower().endswith(MODEL_EXT):
+                raise RuntimeError("Not a supported model file: " + fn)
+            up = os.path.join(WORK, "uploads", uuid.uuid4().hex[:8])
+            os.makedirs(up)
+            try:
+                data = str(b.get("data") or "")
+                with open(os.path.join(up, fn), "wb") as f:
+                    f.write(base64.b64decode(data.split(",", 1)[1] if data.startswith("data:") else data))
+                a = import_asset(os.path.join(up, fn), b.get("name") or os.path.splitext(fn)[0], b.get("folder", ""))
+                meta = read_json(os.path.join(asset_dir(a["id"]), "asset.json"))
+                meta["source"] = "dropped file " + fn
+                write_json(os.path.join(asset_dir(a["id"]), "asset.json"), meta)
+            finally:
+                shutil.rmtree(up, ignore_errors=True)
+            return {"asset": load_asset(a["id"])}
+        if p == "/api/provider/login":
+            pr = provider_by_id(b.get("id"))
+            if not pr or not pr["installed"]:
+                raise RuntimeError("That app is not installed on this PC.")
+            args = ["auth", "login"] if pr["id"] == "claude" else ["login"]
+            subprocess.Popen(["cmd", "/c", "start", "Beshy sign-in", "cmd", "/k", pr["path"]] + args, env=clean_env())
+            return {"ok": True}
         if p == "/api/assets/sketch":
             name = (b.get("name") or "").strip() or "New model"
             aid = new_asset(name, b.get("folder", ""), "sketch")
@@ -1016,6 +1275,8 @@ class H(BaseHTTPRequestHandler):
             for k in ("name", "folder"):
                 if k in b:
                     a[k] = str(b[k]).strip()
+            if isinstance(b.get("shots"), list):
+                a["shots"] = b["shots"][:40]
             write_json(os.path.join(ad, "asset.json"), a)
             return {"asset": load_asset(aid)}
         if rest == "/delete":
@@ -1032,7 +1293,10 @@ class H(BaseHTTPRequestHandler):
                 pass
             return {"asset": load_asset(aid)}
         if rest == "/revise":
-            job = start_job("revise", aid, b, "Revising " + (load_asset(aid) or {}).get("name", aid))
+            kind = b.get("kind") or "revise"
+            if kind not in TASKS or kind == "sketch":
+                raise RuntimeError("unknown task")
+            job = start_job(kind, aid, b, KIND_TITLES[kind] + " " + (load_asset(aid) or {}).get("name", aid))
             return {"job": job.public()}
         m2 = re.fullmatch(r"/versions/(V\d+)/(\w+)", rest)
         if m2:
@@ -1047,6 +1311,37 @@ class H(BaseHTTPRequestHandler):
                 subprocess.Popen([blender_path(), os.path.join(vd, "model.blend")], env=clean_env(),
                                  creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
                 return {"ok": True}
+            if act == "refresh":
+                blend, glb = os.path.join(vd, "model.blend"), os.path.join(vd, "model.glb")
+                stale = os.path.getmtime(blend) > os.path.getmtime(glb) + 1 if os.path.exists(glb) else True
+                if b.get("ifStale") and not stale:
+                    return {"refreshed": False}
+                meta = read_json(os.path.join(vd, "meta.json"), {}) or {}
+                created = meta.get("created")
+                meta = finish_version(aid, vid, meta)
+                if created:
+                    meta["created"] = created
+                    write_json(os.path.join(vd, "meta.json"), meta)
+                return {"refreshed": True, "asset": load_asset(aid)}
+            if act == "export":
+                fmt = str(b.get("format") or "glb").lower()
+                if fmt not in ("glb", "fbx", "obj", "stl", "blend"):
+                    raise RuntimeError("Unknown export format.")
+                folder = os.path.abspath(str(b.get("dir") or ""))
+                if not os.path.isdir(folder):
+                    raise RuntimeError("That folder does not exist.")
+                name = re.sub(r'[<>:"/\\|?*]+', "_", str(b.get("name") or aid)).strip() or aid
+                out = os.path.join(folder, name + "." + fmt)
+                if os.path.exists(out) and not b.get("overwrite"):
+                    return {"exists": True, "path": out}
+                if fmt == "blend":
+                    shutil.copy2(os.path.join(vd, "model.blend"), out)
+                else:
+                    blender_run(os.path.join(vd, "model.blend"), "export_as", {"format": fmt, "out": out})
+                s = load_settings()
+                s["lastExport"] = folder
+                save_settings(s)
+                return {"path": out}
             if act == "reveal":
                 subprocess.Popen(["explorer", "/select,", os.path.join(vd, "model.blend")])
                 return {"ok": True}

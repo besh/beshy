@@ -24,13 +24,28 @@ const ICONS = {
   x: 'M6 6l12 12 M18 6L6 18', file: 'M6 3h8l4 4v14H6z M14 3v4h4', up: 'M12 19V5 M6 11l6-6 6 6',
   shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z', plus: 'M12 5v14 M5 12h14', cube: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
   pencil: 'M4 20l1-4L16.5 4.5a2.1 2.1 0 013 3L8 19z',
+  pin: 'M12 21s-6-5.3-6-10a6 6 0 1112 0c0 4.7-6 10-6 10z M12 9a2 2 0 100 4 2 2 0 000-4z',
+  download: 'M12 4v11 M7 11l5 5 5-5 M5 20h14', expand: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5',
+  undo: 'M9 7L4 12l5 5 M4 12h11a5 5 0 010 10h-3',
 };
 const ic = (n, extra = '') => `<svg class="ic" viewBox="0 0 24 24" ${extra}><path d="${ICONS[n] || ''}"/></svg>`;
 
 const S = {
   state: null, assets: [], asset: null, vid: null, mode: 'lit', tool: 'orbit',
   notes: [], preserve: [], instruction: '', active: null, job: null, center: 'review',
-  compare: false, cmpVid: null, search: '', closed: JSON.parse(localStorage.getItem('beshy.closed') || '{}'),
+  compare: false, cmpVid: null, search: '', stage: 'review',
+  recipe: Object.assign({
+    retopo: { goal: 'reduce', target: '', keepUV: true },
+    uv: { method: 'auto', layout: 'atlas', margin: '8' },
+    texture: { action: 'bake', res: '2048', mapBase: true, mapRough: true, mapMetal: true, mapNormal: true },
+  }, JSON.parse(localStorage.getItem('beshy.recipe') || '{}')), closed: JSON.parse(localStorage.getItem('beshy.closed') || '{}'),
+};
+
+const STAGES = {
+  review: { label: 'Review', icon: 'chat', task: 'revise', btn: 'Generate revision', mode: 'lit' },
+  retopo: { label: 'Retopology', icon: 'wire', task: 'retopo', btn: 'Run retopology', mode: 'topo' },
+  uv: { label: 'UV', icon: 'grid', task: 'uv', btn: 'Unwrap UVs', mode: 'checker' },
+  texture: { label: 'Texture', icon: 'layers', task: 'texture', btn: 'Generate textures', mode: 'lit' },
 };
 
 async function api(path, body) {
@@ -130,9 +145,11 @@ function noteBox(n, w, h) {
     const x = (p.x * 0.5 + 0.5) * w, y = (-p.y * 0.5 + 0.5) * h;
     add(x, y, x, y);
   }
+  if (n.pin) { const p = view.project(n.pin); const x = (p.x * 0.5 + 0.5) * w, y = (-p.y * 0.5 + 0.5) * h; add(x, y, x, y); }
   return b;
 }
 function badgePos(n, w, h) {
+  if (n.pin && !n.shapes.length) { const p = view.project(n.pin), o = 9 * (h / H); return p.behind ? null : [(p.x * 0.5 + 0.5) * w + o, (-p.y * 0.5 + 0.5) * h + o]; }
   if (n.shapes.length) {
     const sh = n.shapes[0], b = shapeBox(sh, w, h);
     if (sh.type === 'arrow' || sh.type === 'pen') return fromU(sh.pts[0], w, h);
@@ -159,7 +176,7 @@ function paintMarks(ctx, w, h, k, cam) {
     const here = sameCam(n.cam, cam);
     if (!here && n.shapes.length) continue;
     if (here) for (const sh of n.shapes) drawShape(ctx, sh, w, h, k);
-    if (here || n.tris.length) drawBadge(ctx, n, w, h, k, n.id === S.active);
+    if (here || n.tris.length || n.pin) drawBadge(ctx, n, w, h, k, n.id === S.active);
   }
 }
 let drag = null;
@@ -181,12 +198,13 @@ const TOOLS = [
   ['orbit', 'cursor', 'Orbit and select (V). Drag to rotate, right-drag to pan, wheel to zoom.'],
   ['pen', 'pen', 'Draw freehand (P)'], ['circle', 'circle', 'Circle a problem (C)'], ['arrow', 'arrow', 'Arrow (A)'],
   ['box', 'box', 'Box (B)'], ['text', 'text', 'Text label (T)'], ['faces', 'faces', 'Paint faces on the model (F)'],
+  ['pin', 'pin', 'Drop a pin on the surface; it stays put from every angle (N)'],
   ['eraser', 'eraser', 'Erase a mark (E)'],
 ];
 const TIPS = {
   pen: 'Draw on the model. The view is locked while you mark it up.', circle: 'Drag a circle around the problem.',
   arrow: 'Drag an arrow; it points at where you let go.', box: 'Drag a box around the area.', text: 'Click where the label should go.',
-  faces: 'Drag over the model to paint the faces you mean.', eraser: 'Click a mark or its number to remove that note.',
+  faces: 'Drag over the model to paint the faces you mean.', pin: 'Click a spot on the model to pin a note to it.', eraser: 'Click a mark or its number to remove that note.',
 };
 function setTool(t) {
   S.tool = t;
@@ -234,6 +252,11 @@ ov.addEventListener('pointerdown', (e) => {
     return;
   }
   if (S.tool === 'eraser') return eraseAt(x, y);
+  if (S.tool === 'pin') {
+    const h = pickAt(x, y);
+    if (!h) return toast('Click on the model to drop a pin.');
+    return addMark({ kind: 'pin', pin: h.point.map((v) => +v.toFixed(5)), hit: h, shift: e.shiftKey });
+  }
   ov.setPointerCapture(e.pointerId);
   drag = { shift: e.shiftKey, x0: x, y0: y };
   if (S.tool === 'faces') { drag.tris = []; drag.keys = new Set(); drag.objects = new Set(); brush(x, y); }
@@ -290,12 +313,22 @@ function anchorFor(m) {
   for (const c of cands) { const h = pickAt(c[0], c[1]); if (h) return h; }
   return null;
 }
+const HIST = { undo: [], redo: [] };
+function pushHistory() { HIST.undo.push(JSON.stringify(S.notes)); if (HIST.undo.length > 40) HIST.undo.shift(); HIST.redo = []; }
+function undo(redo) {
+  const from = redo ? HIST.redo : HIST.undo, to = redo ? HIST.undo : HIST.redo;
+  if (!from.length) return toast(redo ? 'Nothing to redo.' : 'Nothing to undo.');
+  to.push(JSON.stringify(S.notes));
+  S.notes = JSON.parse(from.pop()); S.active = null;
+  renumber(); updateHighlights(); drawOverlay(); renderRight(); saveReviewSoon(); updateHint();
+}
 function addMark(m) {
+  pushHistory();
   const cam = view.getCam();
   cam.aspect = W / H;
   let n = S.notes.find((x) => x.id === S.active);
   if (!(m.shift && n && !n.resolved && sameCam(n.cam, cam))) {
-    n = { id: uid(), n: 0, kind: m.kind, shapes: [], tris: [], objects: [], text: m.text || '', cam, resolved: false, anchor: null, crop: '' };
+    n = { id: uid(), n: 0, kind: m.kind, shapes: [], tris: [], objects: [], text: m.text || '', cam, resolved: false, anchor: null, crop: '', pin: m.pin || null };
     S.notes.push(n);
   }
   if (m.shape) n.shapes.push(m.shape);
@@ -310,6 +343,7 @@ function addMark(m) {
 }
 function renumber() { S.notes.filter((n) => !n.resolved).forEach((n, i) => (n.n = i + 1)); }
 function removeNote(id) {
+  pushHistory();
   S.notes = S.notes.filter((n) => n.id !== id);
   if (S.active === id) S.active = null;
   renumber(); updateHighlights(); drawOverlay(); renderRight(); saveReviewSoon(); updateHint();
@@ -363,6 +397,7 @@ async function refreshAssets() {
 }
 const fileUrl = (aid, vid, f, t) => `/files/${aid}/versions/${vid}/${f}?t=${t || 0}`;
 function renderTree() {
+  if (S.leftTab === 'shots') return renderShots();
   const q = S.search.toLowerCase();
   const list = S.assets.filter((a) => !q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q));
   const folders = {};
@@ -383,6 +418,19 @@ function renderTree() {
   $('#tree').innerHTML = h || `<div class="empty">${S.assets.length ? 'No assets match.' : 'No assets yet.<br>Import a model, or start one from a sketch.'}</div>`;
 }
 $('#tree').addEventListener('click', (e) => {
+  if (S.leftTab === 'shots') {
+    const shots = (S.asset && S.asset.shots) || [];
+    if (e.target.closest('#shotAdd')) {
+      const name = (prompt('Name this view:', `View ${shots.length + 1}`) || '').trim();
+      if (name) saveShots([...shots, { id: uid(), name, cam: view.getCam() }]).catch(fail);
+      return;
+    }
+    const del = e.target.closest('[data-shotdel]');
+    if (del) return saveShots(shots.filter((s) => s.id !== del.dataset.shotdel)).catch(fail);
+    const row = e.target.closest('[data-shot]'), s = row && shots.find((x) => x.id === row.dataset.shot);
+    if (s) view.setCam(s.cam);
+    return;
+  }
   const more = e.target.closest('[data-more]');
   if (more) return assetDialog(more.dataset.more);
   const f = e.target.closest('.folder');
@@ -408,7 +456,7 @@ async function selectAsset(id, vid) {
 async function selectVersion(vid, frame = false) {
   const a = S.asset, v = a.versions.find((x) => x.id === vid);
   if (!v) return;
-  S.vid = vid; S.active = null;
+  S.vid = vid; S.active = null; HIST.undo = []; HIST.redo = [];
   renderVersions(); renderEmpty();
   const rv = await api(`/api/assets/${a.id}/versions/${vid}/review`).catch(() => ({}));
   if (S.asset !== a || S.vid !== vid) return;
@@ -421,6 +469,8 @@ async function selectVersion(vid, frame = false) {
   if (!ok) return;
   if (frame) view.frame('persp');
   updateHighlights(); drawOverlay(); updateHint(); renderInfo();
+  if (S.stage !== 'review') renderRight();
+  drawUVPanel();
   await syncCompare();
 }
 function renderInfo() {
@@ -453,10 +503,10 @@ function renderVersions() {
     for (const v of a.versions) {
       const tip = [v.id, v.title, v.model ? `${v.model} (${v.effort})` : ''].filter(Boolean).join(' - ');
       h += `<div class="ver ${v.id === S.vid ? 'sel' : ''} ${S.compare && v.id === S.cmpVid && v.id !== S.vid ? 'cmp' : ''}" data-v="${v.id}" title="${esc(tip)}">
-        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}</span></div>`;
+        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex' }[v.kind] || ''}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
     }
     const j = activeJobFor(a.id);
-    if (j) h += `<div class="ver pending"><div class="spin"></div><span>${esc(j.version)}</span></div>`;
+    if (j && j.kind !== 'critique') h += `<div class="ver pending"><div class="spin"></div><span>${esc(j.version)}</span></div>`;
   }
   $('#versions').innerHTML = h || '<span class="dim">Versions of the selected asset appear here.</span>';
   const others = a ? a.versions.filter((v) => v.id !== S.vid) : [];
@@ -471,14 +521,16 @@ function renderVersions() {
   if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   renderCrumb();
 }
+$('#versions').addEventListener('contextmenu', (e) => { const v = e.target.closest('[data-v]'); if (v) { e.preventDefault(); versionMenu(v.dataset.v); } });
 $('#versions').addEventListener('click', (e) => {
+  if (e.target.dataset.vm) return versionMenu(e.target.dataset.vm);
   const v = e.target.closest('[data-v]');
   if (v && v.dataset.v !== S.vid) selectVersion(v.dataset.v).catch(fail);
 });
 async function syncCompare() {
   const a = S.asset, on = S.compare && a && S.cmpVid && S.cmpVid !== S.vid;
   gl2.style.display = on ? 'block' : 'none';
-  gl2.style.opacity = $('#cmpSlider').value / 100;
+  compareStyle();
   if (!on) return;
   const v = a.versions.find((x) => x.id === S.cmpVid);
   view2.mode = view.mode;
@@ -488,7 +540,17 @@ async function syncCompare() {
 }
 $('#cmpToggle').addEventListener('change', (e) => { S.compare = e.target.checked; renderVersions(); syncCompare().catch(fail); });
 $('#cmpSelect').addEventListener('change', (e) => { S.cmpVid = e.target.value; S.cmpVidPinned = true; renderVersions(); syncCompare().catch(fail); });
-$('#cmpSlider').addEventListener('input', (e) => { gl2.style.opacity = e.target.value / 100; $('#cmpPct').textContent = e.target.value + '%'; });
+function compareStyle() {
+  const on = gl2.style.display === 'block', pct = +$('#cmpSlider').value, wipe = on && $('#cmpMode').value === 'wipe';
+  gl2.style.opacity = wipe ? 1 : pct / 100;
+  gl2.style.clipPath = wipe ? `inset(0 0 0 ${pct}%)` : '';
+  gl.style.clipPath = wipe ? `inset(0 ${100 - pct}% 0 0)` : '';
+  $('#wipeLine').hidden = !wipe;
+  $('#wipeLine').style.left = pct + '%';
+  $('#cmpPct').textContent = pct + '%';
+}
+$('#cmpSlider').addEventListener('input', compareStyle);
+$('#cmpMode').addEventListener('change', compareStyle);
 
 // ------------------------------------------------------------------ references
 function renderRefs() {
@@ -496,15 +558,26 @@ function renderRefs() {
   $('#btnAddRef').disabled = !a;
   if (!a) { el.innerHTML = ''; return; }
   el.classList.toggle('one', a.refs.length === 1);
-  el.innerHTML = a.refs.map((f) => `<div class="ref" data-f="${esc(f)}"><img src="/files/${a.id}/refs/${esc(f)}" alt=""><button title="Remove">${ic('x')}</button></div>`).join('')
+  el.innerHTML = a.refs.map((f) => `<div class="ref ${S.refOverlay === f ? 'on' : ''}" data-f="${esc(f)}"><img src="/files/${a.id}/refs/${esc(f)}" alt=""><div class="rb"><button data-ra="overlay" title="Overlay on the viewport to compare">${ic('layers')}</button><button data-ra="del" title="Remove">${ic('x')}</button></div></div>`).join('')
     || '<div class="refdrop">Drop, paste or add concept art.<br>The AI uses it as the target look.</div>';
 }
 $('#refs').addEventListener('click', (e) => {
   const r = e.target.closest('.ref');
   if (!r) return;
-  if (e.target.closest('button')) return api(`/api/assets/${S.asset.id}/refs/delete`, { name: r.dataset.f }).then(afterRef).catch(fail);
+  const ra = e.target.closest('[data-ra]')?.dataset.ra;
+  if (ra === 'overlay') return setRefOverlay(S.refOverlay === r.dataset.f ? null : r.dataset.f);
+  if (ra === 'del') { if (S.refOverlay === r.dataset.f) setRefOverlay(null); return api(`/api/assets/${S.asset.id}/refs/delete`, { name: r.dataset.f }).then(afterRef).catch(fail); }
   modal(`<div class="lightbox"><img src="${r.querySelector('img').src}"></div>`, { bare: true });
 });
+function setRefOverlay(f) {
+  S.refOverlay = f;
+  const on = !!(f && S.asset);
+  $('#refOverlay').hidden = $('#refCtl').hidden = !on;
+  if (on) { $('#refOverlay').src = `/files/${S.asset.id}/refs/${f}`; $('#refOverlay').style.opacity = $('#refOpacity').value / 100; }
+  renderRefs();
+}
+$('#refOpacity').addEventListener('input', (e) => { $('#refOverlay').style.opacity = e.target.value / 100; });
+$('#refOff').onclick = () => setRefOverlay(null);
 function afterRef(j) { const i = S.assets.findIndex((a) => a.id === j.asset.id); if (i >= 0) S.assets[i] = j.asset; if (S.asset && S.asset.id === j.asset.id) S.asset = j.asset; renderRefs(); }
 const readFile = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
 async function addRefFiles(files) {
@@ -552,7 +625,8 @@ function renderChips() {
 function renderRight() {
   if (S.center === 'sketch') return renderSketchPanel();
   const a = S.asset, live = liveNotes(), v = a && a.versions.find((x) => x.id === S.vid);
-  let h = `<div class="panel" style="flex:none"><div class="rhead">${ic('chat')} Review<div class="grow"></div><span class="dim" style="font-size:13px;font-weight:400">${a && S.vid ? `${live.length} note${live.length === 1 ? '' : 's'} on ${S.vid}` : ''}</span></div></div>`;
+  let h = `<div class="panel" style="flex:none"><div class="rhead">${ic(STAGES[S.stage].icon)} ${STAGES[S.stage].label}<div class="grow"></div><span class="dim" style="font-size:12.5px;font-weight:400;white-space:nowrap">${a && S.vid ? `${S.vid} · ${live.length} note${live.length === 1 ? '' : 's'}` : ''}</span>
+    ${a && S.vid && S.stage === 'review' ? `<button class="btn small" id="btnCritique" style="margin-left:4px;font-weight:400" title="Have the AI review the model and pin its own notes" ${activeJobFor(a.id) ? 'disabled' : ''}>${ic('spark')} Suggest notes</button>` : ''}</div></div>`;
   h += `<div id="jobCard"></div>`;
   if (!a || !S.vid) { $('#right').innerHTML = h + (a ? '' : `<div class="card dim">Select an asset to review it.</div>`); return renderJob(); }
   if (v && v.kind !== 'import' && v.summary) h += `<div class="card"><div class="lbl">${ic('spark')} What changed in ${v.id}</div><div class="summary">${esc(v.summary.replace(/^#+ .*\n+/, '').replace(/\*\*|`/g, ''))}</div></div>`;
@@ -561,17 +635,18 @@ function renderRight() {
       <div class="badge">${n.resolved ? '✓' : n.n}</div>
       <textarea placeholder="What should change here?" spellcheck="false">${esc(n.text)}</textarea>
       ${n.crop ? `<img class="crop" src="${n.crop}" alt="">` : '<span class="crop"></span>'}
-      <div class="meta">${n.anchor ? `<span title="Object under the mark">${esc(n.anchor.object)}</span>` : ''}
+      <div class="meta">${n.ai ? '<span style="color:var(--acc2)">AI suggestion</span>' : ''}${n.anchor ? `<span title="Object under the mark">${esc(n.anchor.object)}</span>` : ''}
         <button data-act="resolve">${n.resolved ? 'Reopen' : 'Resolve'}</button><button data-act="del">Delete</button></div></div>`;
   }
-  if (!S.notes.length) h += `<div class="card dim">Pick a drawing tool on the left edge of the viewport and mark what is wrong. Each mark becomes a numbered note you can describe here.</div>`;
+  if (!S.notes.length) h += `<div class="card dim">${S.stage === 'review' ? 'Pick a drawing tool on the left edge of the viewport and mark what is wrong. Each mark becomes a numbered note you can describe here. Or press Suggest notes and let the AI review it first.' : 'Optional: mark areas that need special care in this pass (for example where to keep more detail). Each mark becomes a numbered note.'}</div>`;
+  h += recipeCard();
   h += `<div class="card"><div class="lbl">${ic('shield')} Preserve</div>
     <div class="chips">${S.preserve.map((p, i) => `<span class="pchip">${esc(p)}<button data-pdel="${i}">×</button></span>`).join('')}</div>
     <input class="in" id="preserveIn" placeholder="e.g. Silhouette, glove shape (Enter to add)" spellcheck="false"></div>`;
-  h += `<div class="card"><div class="lbl">${ic('pencil')} Revision instruction</div>
-    <textarea class="ta" id="instr" placeholder="Anything the marks don't say. Optional." spellcheck="false">${esc(S.instruction)}</textarea>
-    <button class="btn primary big" id="btnSend" style="margin-top:10px" ${activeJobFor(a.id) ? 'disabled' : ''}>${ic('spark')} Generate revision</button>
-    <div class="using">${usingLine('revise')}</div></div>`;
+  h += `<div class="card"><div class="lbl">${ic('pencil')} ${S.stage === 'review' ? 'Revision instruction' : 'Extra instruction'}</div>
+    <textarea class="ta" id="instr" placeholder="${S.stage === 'review' ? "Anything the marks don't say. Optional." : 'Anything specific for this pass. Optional.'}" spellcheck="false">${esc(S.instruction)}</textarea>
+    <button class="btn primary big" id="btnSend" style="margin-top:10px" ${activeJobFor(a.id) ? 'disabled' : ''}>${ic('spark')} ${STAGES[S.stage].btn}</button>
+    <div class="using">${usingLine(STAGES[S.stage].task)}</div></div>`;
   $('#right').innerHTML = h;
   renderJob();
 }
@@ -579,7 +654,12 @@ $('#right').addEventListener('input', (e) => {
   const card = e.target.closest('.note');
   if (card) { const n = S.notes.find((x) => x.id === card.dataset.id); if (n) { n.text = e.target.value; saveReviewSoon(); } }
   if (e.target.id === 'instr') { S.instruction = e.target.value; saveReviewSoon(); }
-  if (e.target.dataset.sk) { SK[e.target.dataset.sk] = e.target.value; if (e.target.dataset.sk === 'style') localStorage.setItem('beshy.style', e.target.value); }
+  if (e.target.dataset.rc) {
+    S.recipe[S.stage][e.target.dataset.rc] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    localStorage.setItem('beshy.recipe', JSON.stringify(S.recipe));
+  }
+  if (e.target.dataset.pal !== undefined) { SK.palette[+e.target.dataset.pal] = e.target.value; savePalette(); }
+  if (e.target.dataset.sk) { SK[e.target.dataset.sk] = e.target.value; if (['style', 'bevel', 'detail'].includes(e.target.dataset.sk)) localStorage.setItem('beshy.' + e.target.dataset.sk, e.target.value); }
 });
 $('#right').addEventListener('keydown', (e) => {
   if (e.target.id === 'preserveIn' && e.key === 'Enter' && e.target.value.trim()) {
@@ -592,14 +672,23 @@ $('#right').addEventListener('click', (e) => {
   if (act === 'cancel') return api(`/api/jobs/${S.job.id}/cancel`, {}).catch(fail);
   if (act === 'dismiss') { S.job = null; renderRight(); return; }
   if (e.target.dataset.pdel !== undefined) { S.preserve.splice(+e.target.dataset.pdel, 1); saveReviewSoon(); return renderRight(); }
+  if (e.target.dataset.pct) {
+    const tris = view.stats().reduce((a, s) => a + s.tris, 0);
+    S.recipe.retopo.target = String(Math.round(tris * e.target.dataset.pct / 100));
+    localStorage.setItem('beshy.recipe', JSON.stringify(S.recipe));
+    return renderRight();
+  }
   if (e.target.closest('#btnSend')) return sendRevision().catch(fail);
+  if (e.target.closest('#btnCritique')) return sendCritique().catch(fail);
+  if (e.target.closest('#palAdd')) { if (SK.palette.length < 8) SK.palette.push(['#6b7a3c', '#2b2d31', '#f5822a', '#c9c2b4', '#e9e2d2', '#3d4046', '#b23a2e', '#3a6ea5'][SK.palette.length]); savePalette(); return renderRight(); }
+  if (e.target.dataset.paldel !== undefined) { SK.palette.splice(+e.target.dataset.paldel, 1); savePalette(); return renderRight(); }
   if (e.target.closest('#btnBuild')) return sendSketch().catch(fail);
   const card = e.target.closest('.note');
   if (!card) return;
   const n = S.notes.find((x) => x.id === card.dataset.id);
   if (!n) return;
   if (act === 'del') return removeNote(n.id);
-  if (act === 'resolve') { n.resolved = !n.resolved; renumber(); updateHighlights(); drawOverlay(); saveReviewSoon(); return renderRight(); }
+  if (act === 'resolve') { pushHistory(); n.resolved = !n.resolved; renumber(); updateHighlights(); drawOverlay(); saveReviewSoon(); return renderRight(); }
   if (S.active !== n.id || !sameCam(n.cam, view.getCam())) {
     S.active = n.id;
     $$('.note').forEach((c) => c.classList.toggle('active', c.dataset.id === n.id));
@@ -607,6 +696,71 @@ $('#right').addEventListener('click', (e) => {
     drawOverlay();
   }
 });
+
+function texThumb(image) {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 96;
+    c.getContext('2d').drawImage(image, 0, 0, 96, 96);
+    return c.toDataURL('image/jpeg', 0.8);
+  } catch (e) { return ''; }
+}
+function recipeCard() {
+  const st = S.stage, r = S.recipe[st];
+  if (st === 'review') return '';
+  const stats = view.stats(), tris = stats.reduce((a, s) => a + s.tris, 0);
+  const chk = (key, label) => `<label class="check"><input type="checkbox" data-rc="${key}" ${r[key] ? 'checked' : ''}> ${label}</label>`;
+  const sel = (key, opts) => `<select data-rc="${key}">${opts.map(([v, l]) => `<option value="${v}" ${v === r[key] ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  if (st === 'retopo') {
+    return `<div class="card"><div class="lbl">${ic('wire')} Topology</div>
+      <div style="margin-bottom:6px">Now: <b>${tris.toLocaleString()}</b> triangles in ${stats.length} object${stats.length === 1 ? '' : 's'}</div>
+      ${stats.slice(0, 8).map((s) => `<div class="statrow"><span>${esc(s.name)}</span><span>${s.tris.toLocaleString()}</span></div>`).join('')}
+      ${stats.length > 8 ? `<div class="statrow"><span>and ${stats.length - 8} more</span><span></span></div>` : ''}
+      <label class="field" style="margin-top:10px"><span>Goal</span>${sel('goal', [['reduce', 'Reduce the triangle count'], ['quads', 'Rebuild as clean quads']])}</label>
+      <label class="field"><span>Target triangles</span><input data-rc="target" value="${esc(r.target)}" placeholder="${Math.round(tris / 2).toLocaleString()} (half)" inputmode="numeric"></label>
+      <div class="pctrow">${[75, 50, 25, 10].map((p) => `<button class="btn small" data-pct="${p}">${p}%</button>`).join('')}</div>
+      ${chk('keepUV', 'Keep existing UVs and textures working')}</div>`;
+  }
+  if (st === 'uv') {
+    const missing = stats.filter((s) => !s.uv);
+    return `<div class="card"><div class="lbl">${ic('grid')} UV layout</div>
+      <div class="dim" style="margin-bottom:8px">The checker shows the current UVs: squares should be square and about the same size everywhere. Pink means no UVs.</div>
+      ${missing.length ? missing.slice(0, 6).map((s) => `<div class="statrow bad"><span>${esc(s.name)}</span><span>no UVs</span></div>`).join('') : stats.length ? `<div class="statrow"><span>All ${stats.length} object${stats.length === 1 ? ' has' : 's have'} UVs</span><span></span></div>` : ''}
+      <label class="field" style="margin-top:10px"><span>Method</span>${sel('method', [['auto', 'Let the AI choose per part'], ['seams', 'Seams and unwrap (fewer, larger islands)'], ['smart', 'Smart UV Project (fast, more islands)']])}</label>
+      <label class="field"><span>Layout</span>${sel('layout', [['atlas', 'One atlas for the whole asset'], ['object', 'Each object gets its own 0-1 square']])}</label>
+      <label class="field"><span>Island margin (px at 2048)</span><input data-rc="margin" value="${esc(r.margin)}" inputmode="numeric"></label></div>`;
+  }
+  const tx = view.textures();
+  return `<div class="card"><div class="lbl">${ic('layers')} Textures</div>
+    <div style="margin-bottom:4px">${tx.maps.length ? `${tx.maps.length} image map${tx.maps.length === 1 ? '' : 's'} in this version` : 'No image textures yet'}${tx.flat.length ? `, ${tx.flat.length} flat-colour material${tx.flat.length === 1 ? '' : 's'}` : ''}.</div>
+    <div class="texgrid">${tx.maps.slice(0, 8).map((m) => `<figure title="${esc(m.name)} (${m.w}x${m.h})"><img src="${texThumb(m.image)}" alt="">${esc(m.label.split(' ')[0])} ${m.w}</figure>`).join('')}
+      ${tx.flat.slice(0, Math.max(0, 8 - tx.maps.length)).map((m) => `<figure title="${esc(m.name)}"><span class="sw" style="background:${m.color}"></span>${esc(m.name.slice(0, 9))}</figure>`).join('')}</div>
+    <label class="field"><span>What to do</span>${sel('action', [['bake', 'Bake the current look into image textures'], ['paint', 'Create a new surface look from my notes, then bake']])}</label>
+    <label class="field"><span>Resolution</span>${sel('res', [['1024', '1024 x 1024'], ['2048', '2048 x 2048'], ['4096', '4096 x 4096']])}</label>
+    <div class="row" style="flex-wrap:wrap;gap:4px 16px">${chk('mapBase', 'Base colour')}${chk('mapRough', 'Roughness')}${chk('mapMetal', 'Metallic')}${chk('mapNormal', 'Normal')}</div></div>`;
+}
+function recipePayload() {
+  const st = S.stage;
+  if (st === 'review') return {};
+  const r = clone(S.recipe[st]);
+  if (st === 'retopo') { const tris = view.stats().reduce((a, s) => a + s.tris, 0); r.target = parseInt(String(r.target).replace(/[^0-9]/g, ''), 10) || Math.round(tris / 2); }
+  if (st === 'texture') r.maps = { base: r.mapBase, rough: r.mapRough, metal: r.mapMetal, normal: r.mapNormal };
+  return r;
+}
+function drawUVPanel() {
+  const show = S.stage === 'uv' && S.center === 'review' && S.asset && S.vid;
+  $('#uvPanel').hidden = !show;
+  if (!show) return;
+  const r = view.drawUV($('#uvCanvas'));
+  $('#uvCap').textContent = r && r.tris ? `${r.tris.toLocaleString()} UV triangles${r.out ? ` · ${r.out.toLocaleString()} outside the 0-1 square` : ''}` : 'This model has no UVs yet.';
+}
+function setStage(st) {
+  S.stage = st;
+  $$('#stageSeg button').forEach((b) => b.classList.toggle('on', b.dataset.stage === st));
+  setMode(STAGES[st].mode);
+  if (S.center !== 'review') setCenter('review'); else renderRight();
+  drawUVPanel();
+}
 
 function renderJob() {
   const el = $('#jobCard'), j = S.job;
@@ -619,6 +773,7 @@ function renderJob() {
     <div class="jobhead">${busy ? '<div class="spin"></div>' : ''}<b>${esc(j.title)}</b><div class="grow"></div><span class="dim">${mins}</span>
       ${busy ? '<button class="btn small" data-act="cancel">Cancel</button>' : '<button class="btn small" data-act="dismiss">Dismiss</button>'}</div>
     <div class="dim" style="margin-top:4px">${esc(j.phase)}${j.model ? ` · ${esc(j.model)} · ${esc(j.effort)}` : ''}</div>
+    ${j.preview && busy ? `<img class="jobprev" src="${j.preview}" alt="" title="The agent's latest check render">` : ''}
     <div class="joblog">${j.log.map((l) => `<div class="${l.k}">${esc(l.m)}</div>`).join('') || '<div class="dim">Starting...</div>'}</div></div>`;
   const lg = el.querySelector('.joblog');
   if (atEnd) lg.scrollTop = lg.scrollHeight; else if (keep) lg.scrollTop = keep.scrollTop;
@@ -639,6 +794,8 @@ async function watchJob(first) {
     if (['done', 'error', 'cancelled'].includes(j.status)) {
       S.job.final = true;
       await refreshAssets();
+      notify(j.status === 'done' ? (j.kind === 'critique' ? 'The AI review is ready.' : `${j.version} of ${j.title.replace(/^\S+ /, '')} is ready.`) : j.status === 'error' ? 'A Beshy job failed.' : '');
+      if (j.status === 'done' && j.kind === 'critique') { S.job = null; applyCritique(j); return; }
       if (j.status === 'done') {
         toast(`${j.version} is ready.`);
         const mine = S.asset && S.asset.id === j.asset;
@@ -659,8 +816,8 @@ async function watchJob(first) {
 async function sendRevision() {
   const a = S.asset, notes = liveNotes();
   if (!a || !S.vid) return;
-  if (!notes.length && !S.instruction.trim()) return toast('Mark something on the model or write an instruction first.', true);
-  if (!resolveTask('revise')) return settingsDialog(false);
+  if (S.stage === 'review' && !notes.length && !S.instruction.trim()) return toast('Mark something on the model or write an instruction first.', true);
+  if (!resolveTask(STAGES[S.stage].task)) return settingsDialog(false);
   const saved = view.getCam(), groups = [];
   for (const n of notes) {
     let g = groups.find((x) => sameCam(x.cam, n.cam));
@@ -682,7 +839,7 @@ async function sendRevision() {
   }
   view.setMode(prevMode); view.setCam(saved); S.active = prevActive; drawOverlay();
   const payload = {
-    base: S.vid, shots, instruction: S.instruction, preserve: S.preserve,
+    base: S.vid, shots, instruction: S.instruction, preserve: S.preserve, kind: STAGES[S.stage].task, recipe: recipePayload(),
     notes: notes.map((n) => {
       const o = { n: n.n, kind: n.kind, text: n.text, shot: groups.findIndex((g) => g.notes.includes(n)) + 1, anchor: n.anchor };
       if (n.tris.length) {
@@ -693,13 +850,164 @@ async function sendRevision() {
       return o;
     }),
   };
+  askNotify();
   const j = await api(`/api/assets/${a.id}/revise`, payload);
   toast(`Sent to ${j.job.provider || 'the AI'}. This usually takes several minutes.`);
   watchJob(j.job);
 }
 
+function askNotify() { try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* unsupported */ } }
+function notify(body) { try { if (body && document.hidden && window.Notification && Notification.permission === 'granted') new Notification('Beshy', { body, icon: '/icon.png' }); } catch (e) { /* unsupported */ } }
+
+async function sendCritique() {
+  if (!S.asset || !S.vid) return;
+  if (!resolveTask('critique')) return settingsDialog(false);
+  askNotify();
+  const j = await api(`/api/assets/${S.asset.id}/revise`, { kind: 'critique', base: S.vid });
+  toast('The AI is reviewing the model. Its notes will be pinned here when it is done.');
+  watchJob(j.job);
+}
+function applyCritique(j) {
+  const res = j.result || {}, list = res.notes || [];
+  if (!S.asset || S.asset.id !== j.asset || S.vid !== res.base) { renderRight(); return toast(`The AI review of ${res.base} finished, but you are looking at something else. Run it again from that version.`, true); }
+  if (!list.length) { renderRight(); return toast(res.summary ? 'No problems found. ' + res.summary : 'The AI found nothing it wanted to change.', false, 9000); }
+  pushHistory();
+  const cam = { ...view.getCam(), aspect: W / H };
+  for (const x of list) {
+    const pin = x.point ? [x.point[0], x.point[2], -x.point[1]] : view.center.toArray();
+    S.notes.push({ id: uid(), n: 0, kind: 'pin', shapes: [], tris: [], objects: [], text: x.text, cam, resolved: false, crop: '', pin, ai: true,
+      anchor: { object: x.object || 'model', point: x.point || toBlender(pin) } });
+  }
+  renumber(); drawOverlay();
+  for (const n of S.notes) if (n.ai && !n.crop) n.crop = cropNote(n);
+  renderRight(); saveReviewSoon(); updateHint();
+  toast(`${list.length} note${list.length === 1 ? '' : 's'} suggested. Edit, delete or resolve them, then generate a revision.`, false, 8000);
+}
+
+// ------------------------------------------------------------------ export, version menu, refresh, drop import
+async function exportDialog(vid = S.vid) {
+  const a = S.asset;
+  if (!a || !vid) return;
+  let cur = null, busy = false, fmt = localStorage.getItem('beshy.fmt') || 'fbx', name = `${a.name.replace(/[^\w\- ]+/g, '').trim().replace(/ +/g, '_') || a.id}_${vid}`;
+  const go = async (p) => { try { cur = await api('/api/browse?path=' + encodeURIComponent(p)); draw(); } catch (e) { fail(e); } };
+  const FM = [['fbx', 'FBX (Unreal, Unity)'], ['glb', 'GLB (glTF binary)'], ['obj', 'OBJ'], ['stl', 'STL (3D printing)'], ['blend', 'Blender file']];
+  const draw = () => {
+    const m = modal(`<div class="dhead" data-narrow>${ic('download')} Export ${esc(a.name)} ${vid}</div><div class="dsub">Writes a full-quality copy for use outside Beshy.</div>
+      <div class="dbody"><div class="row"><label class="field grow"><span>Format</span><select id="xFmt">${FM.map(([v, l]) => `<option value="${v}" ${v === fmt ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="field grow"><span>File name</span><input id="xName" value="${esc(name)}" spellcheck="false"></label></div>
+      <div class="row" style="margin-bottom:8px"><button class="btn small" id="xUp" ${cur.parent === null ? 'disabled' : ''}>${ic('up')}</button>
+        <input class="in" id="xPath" value="${esc(cur.path)}" placeholder="Choose a folder" spellcheck="false"></div>
+      <div class="browser" style="height:260px">${cur.dirs.map((d) => `<div class="brow" data-dir="${esc(d.path)}">${ic('folder')}${esc(d.name)}</div>`).join('') || '<div class="empty">No sub-folders here. Export will go into this folder.</div>'}</div></div>
+      <div class="dfoot">${busy ? '<div class="spin"></div><span class="dim">Exporting...</span>' : `<span class="dim">Into: ${esc(cur.path || 'pick a folder')}</span>`}<div class="grow"></div>
+        <button class="btn" id="xCancel">Cancel</button><button class="btn primary" id="xGo" ${cur.path && !busy ? '' : 'disabled'}>Export</button></div>`, { sticky: true });
+    $('#xFmt', m).onchange = (e) => { fmt = e.target.value; localStorage.setItem('beshy.fmt', fmt); };
+    $('#xName', m).oninput = (e) => { name = e.target.value; };
+    $('#xUp', m).onclick = () => go(cur.parent);
+    $('#xPath', m).onkeydown = (e) => { if (e.key === 'Enter') go(e.target.value.trim()); };
+    $('#xCancel', m).onclick = closeModal;
+    $('.browser', m).onclick = (e) => { const d = e.target.closest('[data-dir]'); if (d) go(d.dataset.dir); };
+    $('#xGo', m).onclick = async () => {
+      busy = true; draw();
+      try {
+        const body = { format: fmt, dir: cur.path, name: name.trim() };
+        let j = await api(`/api/assets/${a.id}/versions/${vid}/export`, body);
+        if (j.exists) { if (!confirm(`${j.path} already exists. Replace it?`)) { busy = false; return draw(); } j = await api(`/api/assets/${a.id}/versions/${vid}/export`, { ...body, overwrite: true }); }
+        closeModal(); toast('Exported to ' + j.path, false, 8000);
+        S.state.settings.lastExport = cur.path;
+      } catch (e) { busy = false; draw(); fail(e); }
+    };
+  };
+  await go(S.state.settings.lastExport || S.state.settings.lastBrowse || '');
+}
+function versionMenu(vid) {
+  const a = S.asset, v = a && a.versions.find((x) => x.id === vid);
+  if (!v) return;
+  const when = v.created ? new Date(v.created * 1000).toLocaleString() : '';
+  const kind = { import: 'Imported', revise: 'Revision', sketch: 'Built from sketch', retopo: 'Retopology', uv: 'UV unwrap', texture: 'Texture' }[v.kind] || '';
+  const m = modal(`<div class="dhead" data-narrow>${esc(a.name)} ${vid}</div>
+    <div class="dsub">${esc([kind, v.base ? 'from ' + v.base : '', v.model ? `${v.model}, ${v.effort} effort` : '', v.seconds ? `${Math.round(v.seconds / 60) || 1} min` : '', when].filter(Boolean).join(' · '))}</div>
+    <div class="dbody">${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
+    <div class="menu"><button class="btn" data-m="export">${ic('download')} Export this version...</button>
+      <button class="btn" data-m="open">${ic('cube')} Open in Blender</button>
+      <button class="btn" data-m="refresh">${ic('undo')} Reload after editing in Blender</button>
+      <button class="btn" data-m="reveal">${ic('folder')} Show files</button>
+      <button class="btn danger" data-m="delete" ${a.versions.length < 2 ? 'disabled' : ''}>${ic('trash')} Delete this version</button></div></div>
+    <div class="dfoot"><div class="grow"></div><button class="btn" data-m="close">Close</button></div>`);
+  m.querySelector('.dialog').onclick = async (e) => {
+    const act = e.target.closest('[data-m]')?.dataset.m;
+    if (!act) return;
+    closeModal();
+    try {
+      if (act === 'export') return exportDialog(vid);
+      if (act === 'open') { await api(`/api/assets/${a.id}/versions/${vid}/open`, {}); return toast(`Opening ${vid} in Blender. Save there and Beshy picks the change up when you come back.`); }
+      if (act === 'reveal') return api(`/api/assets/${a.id}/versions/${vid}/reveal`, {});
+      if (act === 'refresh') { if (S.vid !== vid) await selectVersion(vid); return refreshFromBlender(true); }
+      if (act === 'delete') {
+        if (!confirm(`Delete ${vid} of "${a.name}"? This cannot be undone.`)) return;
+        const j = await api(`/api/assets/${a.id}/versions/${vid}/delete`, {});
+        const i = S.assets.findIndex((x) => x.id === a.id); S.assets[i] = j.asset; S.asset = j.asset;
+        renderTree();
+        if (S.vid === vid) await selectVersion(j.asset.versions[j.asset.versions.length - 1].id); else { renderVersions(); await syncCompare(); }
+      }
+    } catch (err) { fail(err); }
+  };
+}
+let refreshing = false;
+async function refreshFromBlender(force) {
+  if (!S.asset || !S.vid || refreshing) return;
+  refreshing = true;
+  const a = S.asset.id, v = S.vid;
+  try {
+    if (force) toast('Reloading from Blender...');
+    const j = await api(`/api/assets/${a}/versions/${v}/refresh`, { ifStale: !force });
+    if (j.refreshed) {
+      await refreshAssets();
+      if (S.asset && S.asset.id === a && S.vid === v) await selectVersion(v);
+      toast(`${v} now shows what was saved in Blender.`);
+    }
+  } catch (e) { if (force) fail(e); }
+  refreshing = false;
+}
+window.addEventListener('focus', () => refreshFromBlender(false));
+
+let dragDepth = 0;
+const MODEL_RE = /\.(blend|glb|gltf|fbx|obj|stl|ply)$/i;
+window.addEventListener('dragenter', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { dragDepth++; $('#vpDrop').hidden = S.center !== 'review'; } });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#vpDrop').hidden = true; } });
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; $('#vpDrop').hidden = true; });
+vp.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const files = [...e.dataTransfer.files], model = files.find((f) => MODEL_RE.test(f.name));
+  try {
+    if (model) {
+      if (model.size > 140e6) return toast('That file is too large to drop. Use Import and pick it from its folder.', true);
+      toast(`Importing ${model.name}...`);
+      const j = await api('/api/assets/upload', { filename: model.name, data: await readFile(model), folder: S.asset ? S.asset.folder : '' });
+      await refreshAssets(); await selectAsset(j.asset.id);
+    } else await addRefFiles(files);
+  } catch (err) { fail(err); }
+});
+
+// ------------------------------------------------------------------ shots (saved camera views)
+async function saveShots(shots) {
+  const j = await api(`/api/assets/${S.asset.id}/update`, { shots });
+  const i = S.assets.findIndex((x) => x.id === j.asset.id); S.assets[i] = j.asset; S.asset = j.asset;
+  renderTree();
+}
+function renderShots() {
+  const a = S.asset;
+  if (!a) { $('#tree').innerHTML = '<div class="empty">Select an asset to see its saved views.</div>'; return; }
+  const shots = a.shots || [];
+  $('#tree').innerHTML = `<div style="padding:2px 4px 8px"><button class="btn small" id="shotAdd" style="width:100%;justify-content:center">${ic('camera')} Save the current view</button></div>`
+    + (shots.map((s) => `<div class="shot" data-shot="${s.id}">${ic('camera')}<span class="nm">${esc(s.name)}</span><button class="iconbtn" data-shotdel="${s.id}" title="Remove">${ic('x')}</button></div>`).join('')
+      || '<div class="empty">Saved views bring the camera back to the exact same spot, so you can judge every version from the same angle.</div>');
+}
+
 // ------------------------------------------------------------------ sketch to model
-const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.getItem('beshy.style') || '' };
+const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.getItem('beshy.style') || '',
+  bevel: localStorage.getItem('beshy.bevel') || '45', detail: localStorage.getItem('beshy.detail') || '60', palette: JSON.parse(localStorage.getItem('beshy.palette') || '[]') };
+const savePalette = () => localStorage.setItem('beshy.palette', JSON.stringify(SK.palette));
 const sk = $('#sketchCanvas'), skx = sk.getContext('2d');
 let skTool = 'pencil', skDirty = false, skDown = null;
 function sketchClear() { skx.fillStyle = '#f4ecdc'; skx.fillRect(0, 0, sk.width, sk.height); skDirty = false; }
@@ -748,6 +1056,11 @@ function renderSketchPanel() {
       <label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
       <label class="field"><span>What is it?</span><textarea data-sk="prompt" rows="4" placeholder="A chunky handheld rescue radio with an orange push-to-talk button and a rubber bumper." spellcheck="false">${esc(SK.prompt)}</textarea></label>
       <label class="field"><span>Art style (remembered)</span><textarea data-sk="style" rows="3" placeholder="Stylised, chunky, bevelled forms; matte painted plastic..." spellcheck="false">${esc(SK.style)}</textarea></label>
+      <label class="field"><span>Corner radius</span><input type="range" min="0" max="100" data-sk="bevel" value="${esc(SK.bevel)}"></label><div class="rangelbl"><span>sharp</span><span>soft</span></div>
+      <label class="field" style="margin-top:8px"><span>Level of detail</span><input type="range" min="0" max="100" data-sk="detail" value="${esc(SK.detail)}"></label><div class="rangelbl"><span>blockout</span><span>fully detailed</span></div>
+      <div class="field" style="margin:8px 0 4px"><span>Palette (optional)</span></div>
+      <div class="pal">${SK.palette.map((c, i) => `<span class="sw"><input type="color" data-pal="${i}" value="${esc(c)}"><button data-paldel="${i}" title="Remove">×</button></span>`).join('')}
+        <button class="btn small" id="palAdd" ${SK.palette.length >= 8 ? 'disabled' : ''}>${ic('plus')} Colour</button></div>
       <button class="btn primary big" id="btnBuild" ${busy ? 'disabled' : ''}>${ic('spark')} Build model</button>
       <div class="using">${usingLine('sketch')}</div></div>`;
   renderJob();
@@ -755,7 +1068,7 @@ function renderSketchPanel() {
 async function sendSketch() {
   if (!SK.prompt.trim() && !skDirty) return toast('Draw a sketch or describe what to build first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, sketch: skDirty ? sk.toDataURL('image/png') : null });
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skDirty ? sk.toDataURL('image/png') : null });
   toast('Building. This usually takes several minutes.');
   await refreshAssets();
   watchJob(j.job);
@@ -802,7 +1115,7 @@ function settingsDialog(onboarding) {
         <div><div class="pn">${esc(p.name)} <small class="dim" style="font-weight:400">via ${esc(p.via)}</small>${d.defaultProvider === p.id ? ' <small style="color:var(--acc2);font-weight:400">· default</small>' : ''}</div><div class="ps">${status}</div></div>
         ${ok ? `<select data-pm="${p.id}" title="Default model for this subscription">${opts(modelList(p, model), model)}</select>
         <select data-pe="${p.id}" title="Default effort">${opts(effList(p, model), own.effort || p.defaultEffort)}</select>` : '<span></span><span></span>'}
-        ${ok ? '' : `<div class="hint">${esc(p.installed ? p.loginHint : p.installHint)}</div>`}</div>`;
+        ${ok ? '' : `<div class="hint">${esc(p.installed ? p.loginHint : p.installHint)} ${p.installed ? `<button class="btn small" data-login="${p.id}" style="margin-left:10px;font-family:inherit">Sign in now</button>` : ''}</div>`}</div>`;
     }
     if (!st.providers.some(ready)) h += `<div class="bad" style="margin:6px 0">No signed-in subscription was found. Follow a hint above, then press Scan again.</div>`;
     else if (!d.defaultProvider) h += `<div style="margin:6px 0;color:var(--acc2)">Select the subscription Beshy should use by default.</div>`;
@@ -829,6 +1142,7 @@ function settingsDialog(onboarding) {
     $$('[data-tp]', m).forEach((s) => (s.onchange = () => { d.tasks[s.dataset.tp] = { provider: s.value, model: '', effort: '' }; draw(); }));
     $$('[data-tm]', m).forEach((s) => (s.onchange = () => pickModel(s, (v) => { d.tasks[s.dataset.tm].model = v; })));
     $$('[data-te]', m).forEach((s) => (s.onchange = () => { d.tasks[s.dataset.te].effort = s.value; }));
+    $$('[data-login]', m).forEach((b) => (b.onclick = () => api('/api/provider/login', { id: b.dataset.login }).then(() => toast('Finish signing in in the window that opened, then press Scan again.', false, 9000)).catch(fail)));
     $('#sBlender', m).onchange = (e) => { d.blender = e.target.value.trim(); };
     $('#sScan', m).onclick = async () => {
       scanning = true; draw();
@@ -912,22 +1226,37 @@ function assetDialog(id) {
 
 // ------------------------------------------------------------------ chrome
 function buildChrome() {
-  $('#assetsTitle').innerHTML = `${ic('folder')} Assets`;
+  $('#leftTabs').innerHTML = `<button data-lt="assets" class="on">Assets</button><button data-lt="shots">Shots</button>`;
+  $('#leftTabs').onclick = (e) => {
+    const b = e.target.closest('[data-lt]');
+    if (!b) return;
+    S.leftTab = b.dataset.lt;
+    $$('#leftTabs button').forEach((x) => x.classList.toggle('on', x === b));
+    $('.search').style.display = S.leftTab === 'shots' ? 'none' : '';
+    renderTree();
+  };
+  $('#btnExport').innerHTML = `${ic('download')} Export`;
+  $('#btnExport').onclick = () => exportDialog().catch(fail);
+  $('#btnFocus').innerHTML = ic('expand');
+  $('#btnFocus').onclick = (e) => { $('#app').classList.toggle('focus'); e.currentTarget.classList.toggle('on'); };
+  $('#refOff').innerHTML = ic('x');
   $('#refTitle').innerHTML = `${ic('star')} Reference`;
-  $('#btnImport').innerHTML = `${ic('up')} Import`;
-  $('#btnSketch').innerHTML = `${ic('pencil')} Sketch`;
+  $('#btnImport').textContent = 'Import';
+  $('#btnSketch').textContent = 'Sketch';
   $('#btnSettings').innerHTML = ic('gear');
   $('#btnOpenBlender').innerHTML = `${ic('cube')} Open in Blender`;
   $('#btnFrame').innerHTML = ic('target');
   $('#btnGrid').innerHTML = ic('grid');
   $('#btnRender').innerHTML = `${ic('camera')} Blender render`;
   $('#verIcon').innerHTML = ic('layers');
+  $('#stageSeg').innerHTML = Object.entries(STAGES).map(([id, s]) => `<button data-stage="${id}" class="${id === S.stage ? 'on' : ''}">${ic(s.icon)} ${s.label}</button>`).join('');
+  $('#stageSeg').onclick = (e) => { const b = e.target.closest('[data-stage]'); if (b) setStage(b.dataset.stage); };
   $('#modeSeg').innerHTML = [['lit', 'sun', 'Lit'], ['clay', 'circle', 'Clay'], ['wire', 'wire', 'Wire'], ['unlit', 'box', 'Unlit']]
     .map(([id, i, l], n) => `<button data-mode="${id}" class="${id === 'lit' ? 'on' : ''}" title="${l} (${n + 1})">${ic(i)} ${l}</button>`).join('');
   $('#viewSeg').innerHTML = [['front', 'Front'], ['right', 'Side'], ['back', 'Back'], ['top', 'Top'], ['persp', 'Perspective']]
     .map(([id, l]) => `<button data-view="${id}">${id === 'persp' ? ic('cube') : id === 'front' ? ic('camera') : ''} ${l}</button>`).join('');
   $('#tools').innerHTML = TOOLS.map(([id, i, tip]) => `<button data-tool="${id}" title="${esc(tip)}" class="${id === 'orbit' ? 'on' : ''}">${ic(i)}</button>`).join('')
-    + `<div class="tsep"></div><button id="btnClearMarks" title="Delete all notes on this version">${ic('trash')}</button>`;
+    + `<div class="tsep"></div><button id="btnUndo" title="Undo (Ctrl+Z). Redo is Ctrl+Y.">${ic('undo')}</button><button id="btnClearMarks" title="Delete all notes on this version">${ic('trash')}</button>`;
 }
 function setMode(m) {
   S.mode = m; view.setMode(m); view2.setMode(m);
@@ -938,7 +1267,9 @@ $('#viewSeg').addEventListener('click', (e) => { const b = e.target.closest('[da
 $('#tools').addEventListener('click', (e) => {
   const b = e.target.closest('[data-tool]');
   if (b) return setTool(b.dataset.tool);
+  if (e.target.closest('#btnUndo')) return undo(false);
   if (e.target.closest('#btnClearMarks') && S.notes.length && confirm('Delete all notes on this version?')) {
+    pushHistory();
     S.notes = []; S.active = null; updateHighlights(); drawOverlay(); renderRight(); saveReviewSoon(); updateHint();
   }
 });
@@ -963,9 +1294,13 @@ $('#renderShot button').onclick = () => ($('#renderShot').hidden = true);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { if (!$('#modal').hidden && !$('#modal .dialog #sSave')) closeModal(); else if (!$('#renderShot').hidden) $('#renderShot').hidden = true; else setTool('orbit'); return; }
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && S.center === 'review') return sendRevision().catch(fail);
+  if ((e.ctrlKey || e.metaKey) && ['z', 'y'].includes(e.key.toLowerCase()) && !/INPUT|TEXTAREA/.test(document.activeElement.tagName) && S.center === 'review' && $('#modal').hidden) {
+    e.preventDefault();
+    return undo(e.key.toLowerCase() === 'y' || e.shiftKey);
+  }
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || e.ctrlKey || e.altKey || !$('#modal').hidden || S.center !== 'review') return;
   const k = e.key.toLowerCase();
-  const map = { v: 'orbit', p: 'pen', c: 'circle', a: 'arrow', b: 'box', t: 'text', f: 'faces', e: 'eraser' };
+  const map = { v: 'orbit', p: 'pen', c: 'circle', a: 'arrow', b: 'box', t: 'text', f: 'faces', e: 'eraser', n: 'pin' };
   if (map[k]) { setTool(map[k]); e.preventDefault(); }
   else if (k === 'g') $('#btnGrid').click();
   else if (k === 'home') view.frame('persp');
@@ -991,9 +1326,17 @@ async function boot() {
 
 // #test=marks|settings|sketch|import|wire : drives the UI for automated screenshots.
 async function selfTest() {
-  const t = new URLSearchParams(location.hash.slice(1)).get('test');
+  const t = new URLSearchParams(location.hash.slice(1)).get('test') || (location.hash.includes('stage=') ? 'stage' : '');
   if (!t) return;
   await new Promise((r) => setTimeout(r, 400));
+  const hp = new URLSearchParams(location.hash.slice(1));
+  if (hp.get('stage')) setStage(hp.get('stage'));
+  if (t === 'stagesend') { S.instruction = hp.get('instr') || ''; if (hp.get('target')) S.recipe.retopo.target = hp.get('target'); if (hp.get('res')) S.recipe.texture.res = hp.get('res'); await sendRevision(); return; }
+  if (t === 'critique') return sendCritique();
+  if (t === 'export') return exportDialog();
+  if (t === 'vmenu') return versionMenu(S.vid);
+  if (t === 'shots') { $('[data-lt="shots"]').click(); return; }
+  if (t === 'wipe') { $('#cmpToggle').checked = true; S.compare = true; $('#cmpMode').value = 'wipe'; renderVersions(); await syncCompare(); return; }
   if (t === 'settings') return settingsDialog(false);
   if (t === 'import') return importDialog();
   if (t === 'sketch') { setCenter('sketch'); skx.strokeStyle = '#2a2724'; skx.lineWidth = 4; skx.strokeRect(500, 300, 400, 500); skDirty = true; return; }

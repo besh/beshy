@@ -38,6 +38,10 @@ export class View {
     this.matClay = new THREE.MeshStandardMaterial({ color: 0xb9b3aa, roughness: 0.78, metalness: 0 });
     this.matSolid = new THREE.MeshBasicMaterial({ color: 0x25272c, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     this.matWire = new THREE.MeshBasicMaterial({ color: 0xf2b15c, wireframe: true });
+    this.matTopo = new THREE.MeshStandardMaterial({ color: 0xb9b3aa, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    this.matTopoWire = new THREE.MeshBasicMaterial({ color: 0x17181b, wireframe: true, transparent: true, opacity: 0.6 });
+    this.checkerTex = makeChecker();
+    this.matNoUV = new THREE.MeshBasicMaterial({ color: 0xff3d8b });
     this.hlMat = new THREE.MeshBasicMaterial({ color: 0xff9a1f, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false });
     this.hlMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.hlMat);
@@ -77,6 +81,10 @@ export class View {
       s.overrideMaterial = this.matSolid; r.render(s, c);
       r.autoClear = false;
       s.overrideMaterial = this.matWire; r.render(s, c);
+    } else if (this.mode === 'topo') {
+      s.overrideMaterial = this.matTopo; r.render(s, c);
+      r.autoClear = false;
+      s.overrideMaterial = this.matTopoWire; r.render(s, c);
     } else if (this.mode === 'clay') {
       s.overrideMaterial = this.matClay; r.render(s, c);
     } else {
@@ -110,6 +118,8 @@ export class View {
       const mk = (m) => new THREE.MeshBasicMaterial({ map: m.map || null, color: m.color ? m.color.clone() : 0xffffff,
         transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, side: m.side, vertexColors: m.vertexColors });
       o.userData.unlit = Array.isArray(o.material) ? o.material.map(mk) : mk(o.material);
+      o.userData.checker = o.geometry.attributes.uv
+        ? new THREE.MeshStandardMaterial({ map: this.checkerTex, roughness: 0.85, metalness: 0 }) : this.matNoUV;
     });
     const box = new THREE.Box3().setFromObject(this.root);
     if (box.isEmpty()) box.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 2, 1));
@@ -128,7 +138,7 @@ export class View {
   setMode(mode) {
     this.mode = mode;
     if (this.root) this.root.traverse((o) => {
-      if (o.isMesh && o.userData.lit) o.material = mode === 'unlit' ? o.userData.unlit : o.userData.lit;
+      if (o.isMesh && o.userData.lit) o.material = mode === 'unlit' ? o.userData.unlit : mode === 'checker' ? o.userData.checker : o.userData.lit;
     });
     this.request();
   }
@@ -193,6 +203,63 @@ export class View {
     return { x: v.x, y: v.y, behind: v.z > 1 };
   }
 
+  // Per-object triangle counts and whether each has UVs.
+  stats() {
+    const by = new Map();
+    if (this.root) this.root.traverse((o) => {
+      if (!o.isMesh) return;
+      const g = o.geometry, n = this.nameOf(o);
+      const e = by.get(n) || { name: n, tris: 0, uv: true };
+      e.tris += Math.floor((g.index ? g.index.count : g.attributes.position.count) / 3);
+      if (!g.attributes.uv) e.uv = false;
+      by.set(n, e);
+    });
+    return [...by.values()].sort((a, b) => b.tris - a.tris);
+  }
+
+  // Draws every mesh's UV triangles into a square 2D canvas.
+  drawUV(canvas) {
+    const ctx = canvas.getContext('2d'), S = canvas.width;
+    ctx.fillStyle = '#17181b'; ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = '#2c2e33'; ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = 1; i < 8; i++) { ctx.moveTo(i * S / 8, 0); ctx.lineTo(i * S / 8, S); ctx.moveTo(0, i * S / 8); ctx.lineTo(S, i * S / 8); }
+    ctx.stroke();
+    if (!this.root) return 0;
+    let tris = 0, out = 0;
+    ctx.strokeStyle = 'rgba(245,160,42,0.5)'; ctx.fillStyle = 'rgba(245,160,42,0.10)'; ctx.lineWidth = 1;
+    this.root.traverse((o) => {
+      if (!o.isMesh || !o.geometry.attributes.uv) return;
+      const uv = o.geometry.attributes.uv, ix = o.geometry.index, n = ix ? ix.count : uv.count;
+      ctx.beginPath();
+      for (let i = 0; i + 2 < n; i += 3) {
+        const a = ix ? ix.getX(i) : i, b = ix ? ix.getX(i + 1) : i + 1, c = ix ? ix.getX(i + 2) : i + 2;
+        const ax = uv.getX(a), ay = uv.getY(a), bx = uv.getX(b), by = uv.getY(b), cx = uv.getX(c), cy = uv.getY(c);
+        if (Math.min(ax, bx, cx, ay, by, cy) < -0.001 || Math.max(ax, bx, cx, ay, by, cy) > 1.001) out++;
+        ctx.moveTo(ax * S, ay * S); ctx.lineTo(bx * S, by * S); ctx.lineTo(cx * S, cy * S); ctx.closePath();
+        tris++;
+      }
+      ctx.fill(); ctx.stroke();
+    });
+    return { tris, out };
+  }
+
+  // Image textures in the loaded model, plus materials that are only a flat colour.
+  textures() {
+    const maps = new Map(), flat = new Map();
+    const SLOTS = [['map', 'Base colour'], ['normalMap', 'Normal'], ['roughnessMap', 'Roughness / metallic'], ['metalnessMap', 'Roughness / metallic'], ['emissiveMap', 'Emission'], ['aoMap', 'Occlusion']];
+    if (this.root) this.root.traverse((o) => {
+      if (!o.isMesh || !o.userData.lit) return;
+      for (const m of Array.isArray(o.userData.lit) ? o.userData.lit : [o.userData.lit]) {
+        for (const [k, label] of SLOTS) {
+          const t = m[k];
+          if (t && t.image && !maps.has(t.uuid)) maps.set(t.uuid, { label, name: t.name || m.name || 'texture', image: t.image, w: t.image.width, h: t.image.height });
+        }
+        if (!m.map) flat.set(m.uuid, { name: m.name || 'material', color: '#' + (m.color ? m.color.getHexString() : 'ffffff') });
+      }
+    });
+    return { maps: [...maps.values()], flat: [...flat.values()] };
+  }
+
   setHighlights(flat) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(flat, 3));
@@ -200,6 +267,23 @@ export class View {
     this.hlMesh.geometry = g;
     this.request();
   }
+}
+
+function makeChecker() {
+  const N = 1024, C = 8, c = document.createElement('canvas');
+  c.width = c.height = N;
+  const x = c.getContext('2d'), s = N / C;
+  for (let i = 0; i < C; i++) for (let j = 0; j < C; j++) {
+    const hue = (i * 45 + j * 12) % 360;
+    x.fillStyle = (i + j) % 2 ? `hsl(${hue} 22% 74%)` : `hsl(${hue} 30% 34%)`;
+    x.fillRect(i * s, j * s, s, s);
+    x.fillStyle = (i + j) % 2 ? 'rgba(0,0,0,.55)' : 'rgba(255,255,255,.7)';
+    x.font = `600 ${s * 0.32}px "Segoe UI", sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText('ABCDEFGH'[i] + (j + 1), i * s + s / 2, j * s + s / 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.repeat.set(4, 4);
+  return t;
 }
 
 function disposeTree(root) {

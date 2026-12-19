@@ -17,20 +17,35 @@ Claude Code or Codex installed and signed in.
 - **Import** a `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Beshy copies it into
   its library as version V01; your original file is never modified.
 - **Review**: orbit the model, switch Lit / Clay / Wire / Unlit, then draw on it with the
-  tools on the left edge of the viewport (pen, circle, arrow, box, text, face paint).
+  tools on the left edge of the viewport (pen, circle, arrow, box, text, face paint, 3D pin).
   Each mark becomes a numbered note. Notes remember the camera they were drawn from.
+  Ctrl+Z / Ctrl+Y undo and redo.
+- **Suggest notes** has the AI look at the model first and propose pinned notes you can keep,
+  edit or delete.
 - **Generate revision** sends the marked-up screenshots, notes, reference art and the
   `.blend` to the AI agent. It edits the model in headless Blender, renders its own
-  check views, and the result appears as the next version.
-- **Versions** keep every step. Compare overlays any two versions from the same camera.
-- **Sketch**: draw or load a sketch, describe it, and get a first version built from nothing.
-- **Open in Blender** opens the selected version's `.blend` for hand edits.
+  check views (shown live in the job card), and the result appears as the next version.
+- **Retopology** tab: wireframe view and triangle counts; ask for a triangle target, clean
+  quads or a game-ready pass, optionally keeping UVs and textures working.
+- **UV** tab: checker view and the UV layout; ask for an unwrap or repack.
+- **Texture** tab: lists the image maps; bake the current look into textures or ask for a
+  new paint job.
+- **Versions** keep every step. Compare any two as an overlay or a side-by-side wipe.
+  Click a version's menu to export it, open it, reload it after hand edits, or delete it.
+- **Shots** save camera positions so every version can be judged from the same angle.
+- **Reference**: drop or paste concept art. The AI sees it, and you can overlay it on the viewport.
+- **Sketch**: draw or load a sketch, describe it, set corner roundness, detail and palette,
+  and get a first version built from nothing.
+- **Export** writes FBX, GLB, OBJ, STL or a `.blend` to any folder.
+- **Open in Blender** opens the selected version's `.blend` for hand edits. Beshy reloads the
+  version when you come back to its window.
+- Drag a model file onto the window to import it.
 
 ## Settings
 
 The gear (top right) shows what was detected on this PC. Choose the default subscription,
 each subscription's default model and effort, and optional per-task overrides
-(revising from notes vs. building from a sketch). **Scan again** picks up a subscription
+(revise, sketch, retopology, UV, texture, suggest notes). **Scan again** picks up a subscription
 you install or sign in to later.
 
 ## Layout
@@ -42,5 +57,8 @@ you install or sign in to later.
       assets/<asset>/versions/V01/model.blend, model.glb, thumb.png, BRIEF.md, SUMMARY.md ...
 
 The server listens on 127.0.0.1:47810 only and quits a couple of minutes after the window
-closes (it waits for running jobs). Agents run with full access, working in the
-version folder they are editing.
+closes (it waits for running jobs). 
+
+**Agents run with permission prompts off** (Claude: `bypassPermissions`; Codex: approvals and
+sandbox bypassed) so they can drive Blender unattended. They are started in the version folder
+they are editing, but nothing stops them reaching the rest of the disk.

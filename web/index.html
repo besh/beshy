@@ -14,17 +14,19 @@
     <div class="brand"><span class="logo"></span><b>Beshy</b></div>
     <div class="sep"></div>
     <div id="crumb" class="crumb"></div>
+    <div class="seg" id="stageSeg"></div>
     <div class="grow"></div>
     <div id="blenderChip" class="chip"></div>
     <button id="aiChip" class="chip btnchip" title="AI subscription and models"></button>
     <button id="btnSettings" class="iconbtn" title="Settings"></button>
     <div class="sep"></div>
+    <button id="btnExport" class="btn"></button>
     <button id="btnOpenBlender" class="btn primary"></button>
   </header>
 
   <aside id="left">
     <section class="panel grow" id="assetsPanel">
-      <div class="phead"><span class="ptitle" id="assetsTitle"></span>
+      <div class="phead"><div class="ltabs" id="leftTabs"></div>
         <div class="grow"></div>
         <button id="btnImport" class="btn small"></button>
         <button id="btnSketch" class="btn small"></button>
@@ -49,6 +51,7 @@
         <div class="grow"></div>
         <button id="btnFrame" class="iconbtn" title="Frame the model (Home)"></button>
         <button id="btnGrid" class="iconbtn on" title="Toggle grid (G)"></button>
+        <button id="btnFocus" class="iconbtn" title="Hide the side panels"></button>
         <button id="btnRender" class="btn small" title="Render this exact view in Blender"></button>
       </div>
       <div id="vp" class="vp">
@@ -58,6 +61,11 @@
         <div id="tools" class="tools"></div>
         <div id="vpHint" class="vphint"></div>
         <div id="vpInfo" class="vpinfo"></div>
+        <div id="uvPanel" class="uvpanel" hidden><canvas id="uvCanvas" width="760" height="760"></canvas><div id="uvCap" class="uvcap"></div></div>
+        <img id="refOverlay" class="refoverlay" alt="" hidden>
+        <div id="wipeLine" class="wipeline" hidden><span>current</span><span>compare</span></div>
+        <div id="refCtl" class="refctl" hidden>Reference overlay <input id="refOpacity" type="range" min="5" max="100" value="45"><button class="iconbtn" id="refOff" title="Hide overlay"></button></div>
+        <div id="vpDrop" class="vpdrop" hidden>Drop a model to import it, or an image to add it as reference</div>
         <div id="vpEmpty" class="vpempty"></div>
         <div id="vpBusy" class="vpbusy" hidden></div>
         <div id="renderShot" class="rendershot" hidden><img alt=""><button class="btn small">Close Blender render</button></div>
@@ -87,7 +95,7 @@
     <label class="toggle"><input id="cmpToggle" type="checkbox"><span></span> Compare</label>
     <select id="cmpSelect" class="sel" title="Version to compare against"></select>
     <div class="vsep"></div>
-    <span class="dim">Overlay</span>
+    <select id="cmpMode" class="sel" title="How to compare"><option value="overlay">Overlay</option><option value="wipe">Wipe</option></select>
     <input id="cmpSlider" type="range" min="0" max="100" value="50">
     <span id="cmpPct" class="pct">50%</span>
   </footer>

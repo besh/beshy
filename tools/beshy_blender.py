@@ -316,6 +316,29 @@ def cmd_export(a):
     print("BESHY_OK export", json.dumps(stats))
 
 
+def cmd_export_as(a):
+    """Full-quality export for use outside Beshy (game engines, other tools)."""
+    fmt, out = a["format"], os.path.abspath(a["out"])
+    if fmt == "glb":
+        kw = dict(filepath=out, export_format="GLB", export_apply=True, use_visible=True, export_yup=True)
+        try:
+            bpy.ops.export_scene.gltf(**kw)
+        except TypeError:
+            bpy.ops.export_scene.gltf(filepath=out, export_format="GLB")
+    elif fmt == "fbx":
+        bpy.ops.export_scene.fbx(filepath=out, use_selection=False, use_visible=True, apply_scale_options="FBX_SCALE_ALL",
+                                 object_types={"MESH", "ARMATURE", "EMPTY"}, use_mesh_modifiers=True,
+                                 mesh_smooth_type="FACE", add_leaf_bones=False, bake_anim=False,
+                                 path_mode="COPY", embed_textures=True)
+    elif fmt == "obj":
+        bpy.ops.wm.obj_export(filepath=out, apply_modifiers=True, export_materials=True, path_mode="COPY")
+    elif fmt == "stl":
+        bpy.ops.wm.stl_export(filepath=out, apply_modifiers=True)
+    else:
+        raise SystemExit("beshy: unknown export format " + fmt)
+    print("BESHY_OK export_as", out)
+
+
 def cmd_views(a):
     out = os.path.abspath(a.get("out", "checks"))
     os.makedirs(out, exist_ok=True)
@@ -395,7 +418,7 @@ def cmd_inspect(a):
 
 if __name__ == "__main__":
     cmd, a = parse_args()
-    fn = {"import": cmd_import, "export": cmd_export, "views": cmd_views,
+    fn = {"import": cmd_import, "export": cmd_export, "export_as": cmd_export_as, "views": cmd_views,
           "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
     if not fn:
         raise SystemExit("beshy_blender: unknown command " + cmd)
