@@ -24,6 +24,7 @@ KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrappi
 
 os.makedirs(ASSETS, exist_ok=True)
 LOCK = threading.RLock()
+MAX_JOBS = 4
 LAST_PING = time.time()
 
 
@@ -756,6 +757,26 @@ def task_section(kind, payload, stats):
     return []
 
 
+def variant_lines(payload):
+    """When the artist asks for several takes, each agent gets a different stance."""
+    v = payload.get("variant") or {}
+    try:
+        i, n = int(v.get("i", 1)), int(v.get("n", 1))
+    except (TypeError, ValueError):
+        return []
+    if n < 2:
+        return []
+    stance = ["Take 1 is the faithful one: the most literal, conservative reading of the request, changing as little as possible.",
+              "Take 2 is the confident one: a clear step further than the literal reading, where you use your own design "
+              "judgement to make the result look better.",
+              "Take 3 is the bold one: the most expressive reading that still satisfies every note and every Preserve item.",
+              "Take 4 is the alternative one: solve the same request with a visibly different construction or shape language."]
+    return ["", "## Take %d of %d" % (i, n),
+            "The artist asked for %d alternative takes on this same brief, made independently by separate agents, and will "
+            "keep the one they like best. You are making take %d. %s Say in SUMMARY.md what makes your take distinct."
+            % (n, i, stance[min(i, len(stance)) - 1])]
+
+
 def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise"):
     inp = os.path.join(d, "input")
     os.makedirs(inp, exist_ok=True)
@@ -819,6 +840,7 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
     pres = [p for p in (payload.get("preserve") or []) if p.strip()]
     if pres:
         L += ["", "## Preserve (must not change)"] + ["- " + p.strip() for p in pres]
+    L += variant_lines(payload)
     L += ["", tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % BTOOL,
                                          shots=", plus shot_N from the artist's exact cameras" if cams else "",
                                          cams=" cams=input/cameras.json" if cams else ""),
@@ -875,6 +897,7 @@ def write_sketch_brief(d, asset, payload, blender, ver):
                      ". Build the materials from these colours.")
     if style:
         L += ["", "## Style"] + ["- " + x for x in style]
+    L += variant_lines(payload)
     L += ["", "## How to build it",
           "- Decompose the asset into separate, sensibly named meshes parented to one root Empty named after the asset.",
           "- Put the model on the ground: lowest point at Z = 0, centred on X/Y, front facing -Y.",
@@ -999,7 +1022,7 @@ def job_thread(job, payload):
                 "effort": effort, "summary": summary or result,
                 "title": " - ".join(x for x in (TASKS[job.kind] if job.kind in ("retopo", "uv", "texture") else "",
                                                 (payload.get("instruction") or payload.get("prompt") or "").strip()[:80]) if x),
-                "recipe": payload.get("recipe") or {},
+                "recipe": payload.get("recipe") or {}, "variant": payload.get("variant") or None,
                 "notes": [{"n": n.get("n"), "text": n.get("text", "")} for n in payload.get("notes", [])],
                 "instruction": payload.get("instruction", ""), "seconds": round(time.time() - job.started)}
         finish_version(job.aid, job.vid, meta)
@@ -1029,9 +1052,11 @@ def job_thread(job, payload):
 
 def start_job(kind, aid, payload, title):
     with LOCK:
-        for j in JOBS.values():
-            if j.aid == aid and j.status in ("queued", "preparing", "agent", "exporting"):
-                raise RuntimeError("This asset already has a revision in progress.")
+        live = [j for j in JOBS.values() if j.status in ("queued", "preparing", "agent", "exporting")]
+        if len(live) >= MAX_JOBS:
+            raise RuntimeError("%d AI jobs are already running. Wait for one to finish or cancel it." % MAX_JOBS)
+        if kind == "critique" and any(j.aid == aid and j.kind == "critique" for j in live):
+            raise RuntimeError("The AI is already reviewing this asset.")
         resolve_task(kind, payload.get("ai"))  # fail fast with a readable message
         if kind == "critique":
             job = Job(kind, aid, payload["base"], title)
@@ -1325,7 +1350,7 @@ class H(BaseHTTPRequestHandler):
                 return {"refreshed": True, "asset": load_asset(aid)}
             if act == "export":
                 fmt = str(b.get("format") or "glb").lower()
-                if fmt not in ("glb", "fbx", "obj", "stl", "blend"):
+                if fmt not in ("glb", "fbx", "obj", "stl", "blend", "mp4"):
                     raise RuntimeError("Unknown export format.")
                 folder = os.path.abspath(str(b.get("dir") or ""))
                 if not os.path.isdir(folder):
@@ -1336,6 +1361,10 @@ class H(BaseHTTPRequestHandler):
                     return {"exists": True, "path": out}
                 if fmt == "blend":
                     shutil.copy2(os.path.join(vd, "model.blend"), out)
+                elif fmt == "mp4":
+                    blender_run(os.path.join(vd, "model.blend"), "turntable",
+                                {"out": out, "seconds": b.get("seconds", 6), "size": b.get("size", 1080),
+                                 "clay": 1 if b.get("clay") else 0}, timeout=1500)
                 else:
                     blender_run(os.path.join(vd, "model.blend"), "export_as", {"format": fmt, "out": out})
                 s = load_settings()

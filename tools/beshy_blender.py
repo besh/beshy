@@ -378,6 +378,56 @@ def cmd_render(a):
     print("BESHY_OK render", a["out"])
 
 
+def cmd_turntable(a):
+    """A 360 degree orbit of the whole scene as an H.264 MP4."""
+    sc = bpy.context.scene
+    setup_studio(clay=truthy(a.get("clay", 0)))
+    size = max(256, min(2160, int(float(a.get("size", 1080)))))
+    size -= size % 2
+    fps = 30
+    frames = max(24, min(600, int(float(a.get("seconds", 6)) * fps)))
+    cam = make_camera()
+    frame_camera(cam, (0.0, -1.0, 0.22), 30.0, 1.0)
+    lo, hi = scene_bounds()
+    c = (lo + hi) / 2
+    pivot = bpy.data.objects.new("BeshyPivot", None)
+    pivot.location = c
+    sc.collection.objects.link(pivot)
+    bpy.context.view_layer.update()
+    for o in [cam] + [o for o in sc.objects if o.name.startswith("Beshy") and o.type == "LIGHT"]:
+        mw = o.matrix_world.copy()
+        o.parent = pivot
+        o.matrix_world = mw
+    sc.frame_start, sc.frame_end = 1, frames
+    pivot.rotation_euler = (0, 0, 0)
+    pivot.keyframe_insert("rotation_euler", frame=1)
+    pivot.rotation_euler = (0, 0, math.radians(360))
+    pivot.keyframe_insert("rotation_euler", frame=frames + 1)
+    try:
+        for fc in pivot.animation_data.action.fcurves:
+            for k in fc.keyframe_points:
+                k.interpolation = "LINEAR"
+    except Exception as e:
+        print("beshy: linear keys skipped:", e)
+    r = sc.render
+    sc.camera = cam
+    r.resolution_x = r.resolution_y = size
+    r.fps = fps
+    try:
+        sc.eevee.taa_render_samples = 12
+    except Exception:
+        pass
+    r.image_settings.file_format = "FFMPEG"
+    r.ffmpeg.format = "MPEG4"
+    r.ffmpeg.codec = "H264"
+    r.ffmpeg.constant_rate_factor = "HIGH"
+    r.ffmpeg.audio_codec = "NONE"
+    r.use_file_extension = False
+    r.filepath = os.path.abspath(a["out"])
+    bpy.ops.render.render(animation=True)
+    print("BESHY_OK turntable", a["out"])
+
+
 def cmd_inspect(a):
     dg = bpy.context.evaluated_depsgraph_get()
     objs = []
@@ -419,7 +469,7 @@ def cmd_inspect(a):
 if __name__ == "__main__":
     cmd, a = parse_args()
     fn = {"import": cmd_import, "export": cmd_export, "export_as": cmd_export_as, "views": cmd_views,
-          "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
+          "turntable": cmd_turntable, "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
     if not fn:
         raise SystemExit("beshy_blender: unknown command " + cmd)
     try:

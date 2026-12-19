@@ -27,12 +27,13 @@ const ICONS = {
   pin: 'M12 21s-6-5.3-6-10a6 6 0 1112 0c0 4.7-6 10-6 10z M12 9a2 2 0 100 4 2 2 0 000-4z',
   download: 'M12 4v11 M7 11l5 5 5-5 M5 20h14', expand: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5',
   undo: 'M9 7L4 12l5 5 M4 12h11a5 5 0 010 10h-3',
+  spin: 'M20 12a8 8 0 11-2.6-5.9 M20 3v5h-5',
 };
 const ic = (n, extra = '') => `<svg class="ic" viewBox="0 0 24 24" ${extra}><path d="${ICONS[n] || ''}"/></svg>`;
 
 const S = {
   state: null, assets: [], asset: null, vid: null, mode: 'lit', tool: 'orbit',
-  notes: [], preserve: [], instruction: '', active: null, job: null, center: 'review',
+  notes: [], preserve: [], instruction: '', active: null, jobs: [], ai: {}, takes: 1, center: 'review',
   compare: false, cmpVid: null, search: '', stage: 'review',
   recipe: Object.assign({
     retopo: { goal: 'reduce', target: '', keepUV: true },
@@ -495,7 +496,11 @@ function renderEmpty() {
 }
 
 // ------------------------------------------------------------------ versions / compare
-function activeJobFor(aid) { return S.job && S.job.asset === aid && !S.job.final ? S.job : null; }
+const MAX_JOBS = 4;
+const liveJobs = () => S.jobs.filter((j) => !j.final);
+const jobsFull = () => liveJobs().length >= MAX_JOBS;
+function activeJobsFor(aid) { return S.jobs.filter((j) => j.asset === aid && !j.final); }
+function dropJob(job) { S.jobs = S.jobs.filter((j) => j !== job); }
 function renderVersions() {
   const a = S.asset;
   let h = '';
@@ -503,10 +508,9 @@ function renderVersions() {
     for (const v of a.versions) {
       const tip = [v.id, v.title, v.model ? `${v.model} (${v.effort})` : ''].filter(Boolean).join(' - ');
       h += `<div class="ver ${v.id === S.vid ? 'sel' : ''} ${S.compare && v.id === S.cmpVid && v.id !== S.vid ? 'cmp' : ''}" data-v="${v.id}" title="${esc(tip)}">
-        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex' }[v.kind] || ''}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
+        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex' }[v.kind] || (v.variant && v.variant.n > 1 ? ` · take ${v.variant.i}` : '')}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
     }
-    const j = activeJobFor(a.id);
-    if (j && j.kind !== 'critique') h += `<div class="ver pending"><div class="spin"></div><span>${esc(j.version)}</span></div>`;
+    for (const j of activeJobsFor(a.id)) if (j.kind !== 'critique') h += `<div class="ver pending" title="${esc(j.phase || '')}"><div class="spin"></div><span>${esc(j.version)}</span></div>`;
   }
   $('#versions').innerHTML = h || '<span class="dim">Versions of the selected asset appear here.</span>';
   const others = a ? a.versions.filter((v) => v.id !== S.vid) : [];
@@ -609,10 +613,29 @@ function resolveTask(task, s = S.state.settings) {
   if (!allowed.includes(effort)) effort = allowed.includes('high') ? 'high' : allowed[allowed.length - 1];
   return { p, model, effort, label: (p.models.find((m) => m.id === model) || {}).label || model };
 }
-function usingLine(task) {
+// What a send will really run with: the task's settings, unless changed for this session in the send card.
+function effAI(task) {
   const r = resolveTask(task);
-  if (!r) return `<a data-act="settings">Choose an AI subscription</a>`;
-  return `${esc(r.p.name)} · ${esc(r.label.replace(/^Claude /, '').replace(/ \(.*\)$/, ''))} · ${esc(r.effort)} effort &nbsp;<a data-act="settings">change</a>`;
+  if (!r) return null;
+  const o = S.ai[task], p = o && prov(o.provider);
+  if (!o || !ready(p)) return { ...r, over: false };
+  const model = p.models.find((m) => m.id === o.model) ? o.model : p.defaultModel;
+  const allowed = p.effortsByModel[model] || p.efforts;
+  const effort = allowed.includes(o.effort) ? o.effort : allowed.includes('high') ? 'high' : allowed[allowed.length - 1];
+  return { p, model, effort, over: true };
+}
+const aiPayload = (task) => { const e = effAI(task); return e && e.over ? { provider: e.p.id, model: e.model, effort: e.effort } : undefined; };
+function aiPicker(task, takes) {
+  const e = effAI(task);
+  if (!e) return `<div class="using"><a data-act="settings">Choose an AI subscription</a></div>`;
+  const ps = S.state.providers.filter(ready), allowed = e.p.effortsByModel[e.model] || e.p.efforts;
+  const short = (l) => l.replace(/^Claude /, '').replace(/ \(.*\)$/, '');
+  return `<div class="aipick" data-aitask="${task}">
+    <select data-ai="provider" title="Subscription for this send">${ps.map((p) => `<option value="${p.id}" ${p.id === e.p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <select data-ai="model" title="Model for this send">${e.p.models.map((m) => `<option value="${esc(m.id)}" ${m.id === e.model ? 'selected' : ''}>${esc(short(m.label || m.id))}</option>`).join('')}</select>
+    <select data-ai="effort" title="Effort for this send">${allowed.map((x) => `<option ${x === e.effort ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+    ${takes ? `<select id="takes" title="Run several agents on the same brief and keep the take you like best">${[1, 2, 3].map((n) => `<option value="${n}" ${n === S.takes ? 'selected' : ''}>${n} take${n > 1 ? 's' : ''}</option>`).join('')}</select>` : ''}</div>
+    <div class="using">${e.over ? `Changed for this session only. <a data-act="aireset">Use my defaults</a>` : `Your default for this task. <a data-act="settings">Settings</a>`}</div>`;
 }
 function renderChips() {
   const b = S.state.blender;
@@ -626,7 +649,7 @@ function renderRight() {
   if (S.center === 'sketch') return renderSketchPanel();
   const a = S.asset, live = liveNotes(), v = a && a.versions.find((x) => x.id === S.vid);
   let h = `<div class="panel" style="flex:none"><div class="rhead">${ic(STAGES[S.stage].icon)} ${STAGES[S.stage].label}<div class="grow"></div><span class="dim" style="font-size:12.5px;font-weight:400;white-space:nowrap">${a && S.vid ? `${S.vid} · ${live.length} note${live.length === 1 ? '' : 's'}` : ''}</span>
-    ${a && S.vid && S.stage === 'review' ? `<button class="btn small" id="btnCritique" style="margin-left:4px;font-weight:400" title="Have the AI review the model and pin its own notes" ${activeJobFor(a.id) ? 'disabled' : ''}>${ic('spark')} Suggest notes</button>` : ''}</div></div>`;
+    ${a && S.vid && S.stage === 'review' ? `<button class="btn small" id="btnCritique" style="margin-left:4px;font-weight:400" title="Have the AI review the model and pin its own notes" ${jobsFull() || activeJobsFor(a.id).some((j) => j.kind === 'critique') ? 'disabled' : ''}>${ic('spark')} Suggest notes</button>` : ''}</div></div>`;
   h += `<div id="jobCard"></div>`;
   if (!a || !S.vid) { $('#right').innerHTML = h + (a ? '' : `<div class="card dim">Select an asset to review it.</div>`); return renderJob(); }
   if (v && v.kind !== 'import' && v.summary) h += `<div class="card"><div class="lbl">${ic('spark')} What changed in ${v.id}</div><div class="summary">${esc(v.summary.replace(/^#+ .*\n+/, '').replace(/\*\*|`/g, ''))}</div></div>`;
@@ -645,8 +668,8 @@ function renderRight() {
     <input class="in" id="preserveIn" placeholder="e.g. Silhouette, glove shape (Enter to add)" spellcheck="false"></div>`;
   h += `<div class="card"><div class="lbl">${ic('pencil')} ${S.stage === 'review' ? 'Revision instruction' : 'Extra instruction'}</div>
     <textarea class="ta" id="instr" placeholder="${S.stage === 'review' ? "Anything the marks don't say. Optional." : 'Anything specific for this pass. Optional.'}" spellcheck="false">${esc(S.instruction)}</textarea>
-    <button class="btn primary big" id="btnSend" style="margin-top:10px" ${activeJobFor(a.id) ? 'disabled' : ''}>${ic('spark')} ${STAGES[S.stage].btn}</button>
-    <div class="using">${usingLine(STAGES[S.stage].task)}</div></div>`;
+    <button class="btn primary big" id="btnSend" style="margin-top:10px" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} ${STAGES[S.stage].btn}${S.takes > 1 ? ` · ${S.takes} takes` : ''}</button>
+    ${aiPicker(STAGES[S.stage].task, true)}</div>`;
   $('#right').innerHTML = h;
   renderJob();
 }
@@ -654,6 +677,15 @@ $('#right').addEventListener('input', (e) => {
   const card = e.target.closest('.note');
   if (card) { const n = S.notes.find((x) => x.id === card.dataset.id); if (n) { n.text = e.target.value; saveReviewSoon(); } }
   if (e.target.id === 'instr') { S.instruction = e.target.value; saveReviewSoon(); }
+  if (e.target.dataset.ai) {
+    const task = e.target.closest('[data-aitask]').dataset.aitask, cur = effAI(task), k = e.target.dataset.ai;
+    const o = { provider: cur.p.id, model: cur.model, effort: cur.effort };
+    o[k] = e.target.value;
+    if (k === 'provider') { const own = S.state.settings.providers[o.provider] || {}, p = prov(o.provider); o.model = own.model || p.defaultModel; o.effort = own.effort || p.defaultEffort; }
+    S.ai[task] = o;
+    return renderRight();
+  }
+  if (e.target.id === 'takes') { S.takes = +e.target.value || 1; return renderRight(); }
   if (e.target.dataset.rc) {
     S.recipe[S.stage][e.target.dataset.rc] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
     localStorage.setItem('beshy.recipe', JSON.stringify(S.recipe));
@@ -669,8 +701,11 @@ $('#right').addEventListener('keydown', (e) => {
 $('#right').addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (act === 'settings') return settingsDialog(false);
-  if (act === 'cancel') return api(`/api/jobs/${S.job.id}/cancel`, {}).catch(fail);
-  if (act === 'dismiss') { S.job = null; renderRight(); return; }
+  const jc = e.target.closest('[data-job]'), jb = jc && S.jobs.find((j) => j.id === jc.dataset.job);
+  if (act === 'cancel' && jb) return api(`/api/jobs/${jb.id}/cancel`, {}).catch(fail);
+  if (act === 'dismiss' && jb) { dropJob(jb); renderRight(); return; }
+  if (act === 'jobtoggle' && jb) { S.jobOpen = S.jobOpen === jb.id ? null : jb.id; return renderJob(); }
+  if (act === 'aireset') { delete S.ai[e.target.closest('[data-aitask]').dataset.aitask]; return renderRight(); }
   if (e.target.dataset.pdel !== undefined) { S.preserve.splice(+e.target.dataset.pdel, 1); saveReviewSoon(); return renderRight(); }
   if (e.target.dataset.pct) {
     const tris = view.stats().reduce((a, s) => a + s.tris, 0);
@@ -763,45 +798,58 @@ function setStage(st) {
 }
 
 function renderJob() {
-  const el = $('#jobCard'), j = S.job;
+  const el = $('#jobCard');
   if (!el) return;
-  if (!j) { el.innerHTML = ''; $('#vpBusy').hidden = true; return; }
-  const busy = !j.final;
-  const mins = `${Math.floor(j.elapsed / 60)}:${String(j.elapsed % 60).padStart(2, '0')}`;
-  const keep = el.querySelector('.joblog'), atEnd = !keep || keep.scrollTop + keep.clientHeight >= keep.scrollHeight - 30;
-  el.innerHTML = `<div class="card" style="border-color:${j.status === 'error' ? 'var(--red)' : 'var(--acc)'}">
-    <div class="jobhead">${busy ? '<div class="spin"></div>' : ''}<b>${esc(j.title)}</b><div class="grow"></div><span class="dim">${mins}</span>
+  if (!S.jobs.length) { el.innerHTML = ''; $('#vpBusy').hidden = true; return; }
+  const mm = (j) => `${Math.floor(j.elapsed / 60)}:${String(j.elapsed % 60).padStart(2, '0')}`;
+  const scroll = {};
+  for (const lg of el.querySelectorAll('.joblog')) scroll[lg.dataset.log] = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30 ? -1 : lg.scrollTop;
+  const many = S.jobs.length > 1;
+  el.innerHTML = S.jobs.map((j) => {
+    const busy = !j.final, open = !many || S.jobOpen === j.id;
+    return `<div class="card job" data-job="${j.id}" style="border-color:${j.status === 'error' ? 'var(--red)' : 'var(--acc)'}">
+    <div class="jobhead">${busy ? '<div class="spin"></div>' : ''}<b>${esc(j.title)}${j.kind !== 'critique' && j.version ? ` · ${esc(j.version)}` : ''}</b><div class="grow"></div><span class="dim">${mm(j)}</span>
+      ${many ? `<button class="btn small" data-act="jobtoggle">${open ? 'Hide' : 'Log'}</button>` : ''}
       ${busy ? '<button class="btn small" data-act="cancel">Cancel</button>' : '<button class="btn small" data-act="dismiss">Dismiss</button>'}</div>
-    <div class="dim" style="margin-top:4px">${esc(j.phase)}${j.model ? ` · ${esc(j.model)} · ${esc(j.effort)}` : ''}</div>
-    ${j.preview && busy ? `<img class="jobprev" src="${j.preview}" alt="" title="The agent's latest check render">` : ''}
-    <div class="joblog">${j.log.map((l) => `<div class="${l.k}">${esc(l.m)}</div>`).join('') || '<div class="dim">Starting...</div>'}</div></div>`;
-  const lg = el.querySelector('.joblog');
-  if (atEnd) lg.scrollTop = lg.scrollHeight; else if (keep) lg.scrollTop = keep.scrollTop;
-  const vb = $('#vpBusy');
-  vb.hidden = !(busy && S.asset && j.asset === S.asset.id);
-  vb.innerHTML = `<div class="spin"></div><span>${esc(j.phase)} · ${esc(j.version)} · ${mins}</span>`;
+    <div class="dim" style="margin-top:4px">${esc(j.status === 'error' && j.error ? j.error.split('\n')[0].slice(0, 160) : j.phase)}${j.model ? ` · ${esc(j.model)} · ${esc(j.effort)}` : ''}</div>
+    ${j.preview && busy && (open || many) ? `<img class="jobprev ${many && !open ? 'mini' : ''}" src="${j.preview}" alt="" title="The agent's latest check render">` : ''}
+    ${open ? `<div class="joblog" data-log="${j.id}">${j.log.map((l) => `<div class="${l.k}">${esc(l.m)}</div>`).join('') || '<div class="dim">Starting...</div>'}</div>` : ''}</div>`;
+  }).join('');
+  for (const lg of el.querySelectorAll('.joblog')) { const s = scroll[lg.dataset.log]; lg.scrollTop = s === undefined || s === -1 ? lg.scrollHeight : s; }
+  const vb = $('#vpBusy'), mine = S.asset ? activeJobsFor(S.asset.id) : [];
+  vb.hidden = !mine.length;
+  if (mine.length) vb.innerHTML = `<div class="spin"></div><span>${mine.length > 1 ? `${mine.length} AI jobs running · ${mine.map((j) => esc(j.version)).join(', ')}` : `${esc(mine[0].phase)} · ${esc(mine[0].version)} · ${mm(mine[0])}`}</span>`;
 }
 async function watchJob(first) {
-  S.job = { ...first, log: first.log || [], final: false };
+  if (S.jobs.find((x) => x.id === first.id)) return;
+  const job = { ...first, log: first.log || [], final: false };
+  S.jobs.push(job);
   renderRight(); renderVersions();
   const id = first.id;
-  while (S.job && S.job.id === id) {
+  let misses = 0;
+  while (S.jobs.includes(job)) {
     await new Promise((r) => setTimeout(r, 1500));
     let j;
-    try { j = await api(`/api/jobs/${id}?since=${S.job.log.length}`); } catch (e) { continue; }
-    if (!S.job || S.job.id !== id) return;
-    Object.assign(S.job, { ...j, log: S.job.log.concat(j.log) });
+    try { j = await api(`/api/jobs/${id}?since=${job.log.length}`); misses = 0; } catch (e) {
+      if (++misses < 8) continue;
+      Object.assign(job, { final: true, status: 'error', phase: 'Lost', error: 'Beshy lost track of this job (was the app restarted?).' });
+      renderRight(); renderVersions();
+      return;
+    }
+    if (!S.jobs.includes(job)) return;
+    Object.assign(job, { ...j, log: job.log.concat(j.log) });
     if (['done', 'error', 'cancelled'].includes(j.status)) {
-      S.job.final = true;
+      job.final = true;
       await refreshAssets();
       notify(j.status === 'done' ? (j.kind === 'critique' ? 'The AI review is ready.' : `${j.version} of ${j.title.replace(/^\S+ /, '')} is ready.`) : j.status === 'error' ? 'A Beshy job failed.' : '');
-      if (j.status === 'done' && j.kind === 'critique') { S.job = null; applyCritique(j); return; }
+      if (j.status === 'done' && j.kind === 'critique') { dropJob(job); applyCritique(j); return; }
       if (j.status === 'done') {
         toast(`${j.version} is ready.`);
         const mine = S.asset && S.asset.id === j.asset;
-        S.job = null;
-        if (mine || j.kind === 'sketch') await selectAsset(j.asset, j.version);
-        else renderRight();
+        dropJob(job);
+        // With several takes running, stay put until the last one lands so the artist is not yanked around.
+        if ((mine && !activeJobsFor(j.asset).length) || (j.kind === 'sketch' && !liveJobs().length)) await selectAsset(j.asset, j.version);
+        else { renderVersions(); renderRight(); }
       } else {
         if (j.status === 'error') toast(j.error || 'The revision failed.', true);
         if (S.asset) { renderVersions(); renderEmpty(); } else { renderEmpty(); }
@@ -839,7 +887,7 @@ async function sendRevision() {
   }
   view.setMode(prevMode); view.setCam(saved); S.active = prevActive; drawOverlay();
   const payload = {
-    base: S.vid, shots, instruction: S.instruction, preserve: S.preserve, kind: STAGES[S.stage].task, recipe: recipePayload(),
+    base: S.vid, shots, instruction: S.instruction, preserve: S.preserve, kind: STAGES[S.stage].task, recipe: recipePayload(), ai: aiPayload(STAGES[S.stage].task),
     notes: notes.map((n) => {
       const o = { n: n.n, kind: n.kind, text: n.text, shot: groups.findIndex((g) => g.notes.includes(n)) + 1, anchor: n.anchor };
       if (n.tris.length) {
@@ -851,9 +899,12 @@ async function sendRevision() {
     }),
   };
   askNotify();
-  const j = await api(`/api/assets/${a.id}/revise`, payload);
-  toast(`Sent to ${j.job.provider || 'the AI'}. This usually takes several minutes.`);
-  watchJob(j.job);
+  const n = Math.max(1, Math.min(3, S.takes || 1, MAX_JOBS - liveJobs().length));
+  for (let i = 1; i <= n; i++) {
+    const j = await api(`/api/assets/${a.id}/revise`, n > 1 ? { ...payload, variant: { i, n } } : payload);
+    watchJob(j.job);
+  }
+  toast(n > 1 ? `${n} takes started. Each becomes its own version; keep the one you like.` : 'Sent to the AI. This usually takes several minutes.');
 }
 
 function askNotify() { try { if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { /* unsupported */ } }
@@ -863,7 +914,7 @@ async function sendCritique() {
   if (!S.asset || !S.vid) return;
   if (!resolveTask('critique')) return settingsDialog(false);
   askNotify();
-  const j = await api(`/api/assets/${S.asset.id}/revise`, { kind: 'critique', base: S.vid });
+  const j = await api(`/api/assets/${S.asset.id}/revise`, { kind: 'critique', base: S.vid, ai: aiPayload('critique') });
   toast('The AI is reviewing the model. Its notes will be pinned here when it is done.');
   watchJob(j.job);
 }
@@ -890,7 +941,7 @@ async function exportDialog(vid = S.vid) {
   if (!a || !vid) return;
   let cur = null, busy = false, fmt = localStorage.getItem('beshy.fmt') || 'fbx', name = `${a.name.replace(/[^\w\- ]+/g, '').trim().replace(/ +/g, '_') || a.id}_${vid}`;
   const go = async (p) => { try { cur = await api('/api/browse?path=' + encodeURIComponent(p)); draw(); } catch (e) { fail(e); } };
-  const FM = [['fbx', 'FBX (Unreal, Unity)'], ['glb', 'GLB (glTF binary)'], ['obj', 'OBJ'], ['stl', 'STL (3D printing)'], ['blend', 'Blender file']];
+  const FM = [['fbx', 'FBX (Unreal, Unity)'], ['glb', 'GLB (glTF binary)'], ['obj', 'OBJ'], ['stl', 'STL (3D printing)'], ['blend', 'Blender file'], ['mp4', 'Turntable video (MP4)']];
   const draw = () => {
     const m = modal(`<div class="dhead" data-narrow>${ic('download')} Export ${esc(a.name)} ${vid}</div><div class="dsub">Writes a full-quality copy for use outside Beshy.</div>
       <div class="dbody"><div class="row"><label class="field grow"><span>Format</span><select id="xFmt">${FM.map(([v, l]) => `<option value="${v}" ${v === fmt ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -898,9 +949,9 @@ async function exportDialog(vid = S.vid) {
       <div class="row" style="margin-bottom:8px"><button class="btn small" id="xUp" ${cur.parent === null ? 'disabled' : ''}>${ic('up')}</button>
         <input class="in" id="xPath" value="${esc(cur.path)}" placeholder="Choose a folder" spellcheck="false"></div>
       <div class="browser" style="height:260px">${cur.dirs.map((d) => `<div class="brow" data-dir="${esc(d.path)}">${ic('folder')}${esc(d.name)}</div>`).join('') || '<div class="empty">No sub-folders here. Export will go into this folder.</div>'}</div></div>
-      <div class="dfoot">${busy ? '<div class="spin"></div><span class="dim">Exporting...</span>' : `<span class="dim">Into: ${esc(cur.path || 'pick a folder')}</span>`}<div class="grow"></div>
+      <div class="dfoot">${busy ? `<div class="spin"></div><span class="dim">${fmt === 'mp4' ? 'Rendering 180 frames in Blender, about a minute...' : 'Exporting...'}</span>` : `<span class="dim">Into: ${esc(cur.path || 'pick a folder')}</span>`}<div class="grow"></div>
         <button class="btn" id="xCancel">Cancel</button><button class="btn primary" id="xGo" ${cur.path && !busy ? '' : 'disabled'}>Export</button></div>`, { sticky: true });
-    $('#xFmt', m).onchange = (e) => { fmt = e.target.value; localStorage.setItem('beshy.fmt', fmt); };
+    $('#xFmt', m).onchange = (e) => { fmt = e.target.value; if (fmt !== 'mp4') localStorage.setItem('beshy.fmt', fmt); };
     $('#xName', m).oninput = (e) => { name = e.target.value; };
     $('#xUp', m).onclick = () => go(cur.parent);
     $('#xPath', m).onkeydown = (e) => { if (e.key === 'Enter') go(e.target.value.trim()); };
@@ -909,7 +960,7 @@ async function exportDialog(vid = S.vid) {
     $('#xGo', m).onclick = async () => {
       busy = true; draw();
       try {
-        const body = { format: fmt, dir: cur.path, name: name.trim() };
+        const body = { format: fmt, dir: cur.path, name: name.trim(), clay: S.mode === 'clay' };
         let j = await api(`/api/assets/${a.id}/versions/${vid}/export`, body);
         if (j.exists) { if (!confirm(`${j.path} already exists. Replace it?`)) { busy = false; return draw(); } j = await api(`/api/assets/${a.id}/versions/${vid}/export`, { ...body, overwrite: true }); }
         closeModal(); toast('Exported to ' + j.path, false, 8000);
@@ -1047,7 +1098,7 @@ $('.sketchvp').addEventListener('drop', async (e) => { e.preventDefault(); const
 
 function renderSketchPanel() {
   const folders = [...new Set(S.assets.map((a) => a.folder).filter(Boolean))];
-  const busy = S.job && !S.job.final;
+  const busy = jobsFull();
   $('#right').innerHTML = `<div class="panel" style="flex:none"><div class="rhead">${ic('spark')} Sketch to model</div></div>
     <div id="jobCard"></div>
     <div class="card"><div class="dim" style="margin-bottom:10px">Draw the thing (or load a sketch), describe it, and the AI builds a first version in Blender. Then review it like any other model.</div>
@@ -1062,13 +1113,13 @@ function renderSketchPanel() {
       <div class="pal">${SK.palette.map((c, i) => `<span class="sw"><input type="color" data-pal="${i}" value="${esc(c)}"><button data-paldel="${i}" title="Remove">×</button></span>`).join('')}
         <button class="btn small" id="palAdd" ${SK.palette.length >= 8 ? 'disabled' : ''}>${ic('plus')} Colour</button></div>
       <button class="btn primary big" id="btnBuild" ${busy ? 'disabled' : ''}>${ic('spark')} Build model</button>
-      <div class="using">${usingLine('sketch')}</div></div>`;
+      ${aiPicker('sketch', false)}</div>`;
   renderJob();
 }
 async function sendSketch() {
   if (!SK.prompt.trim() && !skDirty) return toast('Draw a sketch or describe what to build first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skDirty ? sk.toDataURL('image/png') : null });
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skDirty ? sk.toDataURL('image/png') : null, ai: aiPayload('sketch') });
   toast('Building. This usually takes several minutes.');
   await refreshAssets();
   watchJob(j.job);
@@ -1247,17 +1298,20 @@ function buildChrome() {
   $('#btnOpenBlender').innerHTML = `${ic('cube')} Open in Blender`;
   $('#btnFrame').innerHTML = ic('target');
   $('#btnGrid').innerHTML = ic('grid');
-  $('#btnRender').innerHTML = `${ic('camera')} Blender render`;
+  $('#btnRender').innerHTML = ic('camera');
   $('#verIcon').innerHTML = ic('layers');
   $('#stageSeg').innerHTML = Object.entries(STAGES).map(([id, s]) => `<button data-stage="${id}" class="${id === S.stage ? 'on' : ''}">${ic(s.icon)} ${s.label}</button>`).join('');
   $('#stageSeg').onclick = (e) => { const b = e.target.closest('[data-stage]'); if (b) setStage(b.dataset.stage); };
-  $('#modeSeg').innerHTML = [['lit', 'sun', 'Lit'], ['clay', 'circle', 'Clay'], ['wire', 'wire', 'Wire'], ['unlit', 'box', 'Unlit']]
-    .map(([id, i, l], n) => `<button data-mode="${id}" class="${id === 'lit' ? 'on' : ''}" title="${l} (${n + 1})">${ic(i)} ${l}</button>`).join('');
-  $('#viewSeg').innerHTML = [['front', 'Front'], ['right', 'Side'], ['back', 'Back'], ['top', 'Top'], ['persp', 'Perspective']]
-    .map(([id, l]) => `<button data-view="${id}">${id === 'persp' ? ic('cube') : id === 'front' ? ic('camera') : ''} ${l}</button>`).join('');
+  $('#modeSeg').innerHTML = MODES.map(([id, i, l, tip], n) => `<button data-mode="${id}" class="${id === 'lit' ? 'on' : ''}" title="${tip} (${n + 1})">${i ? ic(i) + ' ' : ''}${l}</button>`).join('');
+  $('#viewSeg').innerHTML = [['front', 'Front'], ['right', 'Side'], ['back', 'Back'], ['top', 'Top'], ['persp', 'Persp']]
+    .map(([id, l]) => `<button data-view="${id}" title="${id === 'persp' ? 'Perspective' : l + ' view'}">${l}</button>`).join('');
+  $('#btnSpin').innerHTML = ic('spin');
+  $('#btnSpin').onclick = (e) => { view.setSpin(!view.spinning); e.currentTarget.classList.toggle('on', view.spinning); };
   $('#tools').innerHTML = TOOLS.map(([id, i, tip]) => `<button data-tool="${id}" title="${esc(tip)}" class="${id === 'orbit' ? 'on' : ''}">${ic(i)}</button>`).join('')
     + `<div class="tsep"></div><button id="btnUndo" title="Undo (Ctrl+Z). Redo is Ctrl+Y.">${ic('undo')}</button><button id="btnClearMarks" title="Delete all notes on this version">${ic('trash')}</button>`;
 }
+const MODES = [['lit', 'sun', 'Lit', 'Materials and lighting'], ['clay', 'circle', 'Clay', 'One grey material: judge the forms'], ['wire', 'wire', 'Wire', 'Wireframe'],
+  ['unlit', 'box', 'Unlit', 'Flat colours, no lighting'], ['matcap', '', 'Matcap', 'Glossy studio sphere: shows dents and surface flow'], ['normals', '', 'Normals', 'Surface direction as colour: flipped or broken shading shows up']];
 function setMode(m) {
   S.mode = m; view.setMode(m); view2.setMode(m);
   $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
@@ -1282,12 +1336,12 @@ $('#btnOpenBlender').onclick = () => S.asset && S.vid && api(`/api/assets/${S.as
 $('#btnRender').onclick = async (e) => {
   if (!S.asset || !S.vid) return;
   const b = e.currentTarget, c = view.getCam();
-  b.disabled = true; b.innerHTML = '<div class="spin"></div> Rendering...';
+  b.disabled = true; b.innerHTML = '<div class="spin"></div>';
   try {
     const j = await api(`/api/assets/${S.asset.id}/versions/${S.vid}/render`, { camera: { location: toBlender(c.pos), target: toBlender(c.target), fov: c.fov }, w: Math.round(W * 1.5), h: Math.round(H * 1.5), clay: S.mode === 'clay' });
     $('#renderShot img').src = j.url; $('#renderShot').hidden = false;
   } catch (err) { fail(err); }
-  b.disabled = false; b.innerHTML = `${ic('camera')} Blender render`;
+  b.disabled = false; b.innerHTML = ic('camera');
 };
 $('#renderShot button').onclick = () => ($('#renderShot').hidden = true);
 
@@ -1304,7 +1358,8 @@ document.addEventListener('keydown', (e) => {
   if (map[k]) { setTool(map[k]); e.preventDefault(); }
   else if (k === 'g') $('#btnGrid').click();
   else if (k === 'home') view.frame('persp');
-  else if ('1234'.includes(k)) setMode(['lit', 'clay', 'wire', 'unlit'][+k - 1]);
+  else if ('123456'.includes(k)) setMode(MODES[+k - 1][0]);
+  else if (k === 'r') $('#btnSpin').click();
 });
 
 // ------------------------------------------------------------------ boot
@@ -1317,7 +1372,7 @@ async function boot() {
   const last = new URLSearchParams(location.hash.slice(1)).get('asset') || localStorage.getItem('beshy.asset');
   const pick = S.assets.find((a) => a.id === last && a.versions.length) || S.assets.find((a) => a.versions.length);
   if (pick) await selectAsset(pick.id);
-  if (S.state.jobs.length) watchJob(S.state.jobs[0]);
+  for (const j of S.state.jobs) watchJob(j);
   if (!S.state.settings.onboarded) settingsDialog(true);
   setInterval(() => fetch('/api/ping').catch(() => {}), 20000);
   fetch('/api/ping').catch(() => {});
@@ -1332,6 +1387,44 @@ async function selfTest() {
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('stage')) setStage(hp.get('stage'));
   if (t === 'stagesend') { S.instruction = hp.get('instr') || ''; if (hp.get('target')) S.recipe.retopo.target = hp.get('target'); if (hp.get('res')) S.recipe.texture.res = hp.get('res'); await sendRevision(); return; }
+  if (hp.get('mode')) setMode(hp.get('mode'));
+  if (hp.get('spin')) $('#btnSpin').click();
+  if (t === 'takes') {
+    S.instruction = hp.get('instr') || ''; S.takes = +(hp.get('n') || 2);
+    if (hp.get('model')) S.ai.revise = { provider: hp.get('prov') || 'claude', model: hp.get('model'), effort: hp.get('effort') || 'low' };
+    renderRight(); await sendRevision(); return;
+  }
+  if (t === 'picker') { S.ai.revise = { provider: hp.get('prov') || 'codex', model: '', effort: 'low' }; S.takes = 3; return renderRight(); }
+  // Real pointer events on the overlay: pen stroke, circle, pin, then undo and redo.
+  if (t === 'draw') {
+    S.notes = []; HIST.undo = []; HIST.redo = [];
+    const r = ov.getBoundingClientRect();
+    const ev = (type, x, y) => ov.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: r.left + x, clientY: r.top + y }));
+    const stroke = (pts) => { ev('pointerdown', ...pts[0]); for (const q of pts.slice(1)) ev('pointermove', ...q); ev('pointerup', ...pts[pts.length - 1]); };
+    const log = [];
+    setTool('pen'); stroke(Array.from({ length: 24 }, (_, i) => [W * 0.42 + i * 6, H * 0.3 + Math.sin(i / 3) * 18])); log.push('pen=' + S.notes.length);
+    setTool('circle'); stroke([[W * 0.4, H * 0.5], [W * 0.45, H * 0.56], [W * 0.5, H * 0.64]]); log.push('circle=' + S.notes.length);
+    setTool('box'); stroke([[W * 0.52, H * 0.66], [W * 0.56, H * 0.7], [W * 0.6, H * 0.76]]); log.push('box=' + S.notes.length);
+    setTool('arrow'); stroke([[W * 0.7, H * 0.2], [W * 0.6, H * 0.25], [W * 0.54, H * 0.3]]); log.push('arrow=' + S.notes.length);
+    setTool('faces'); stroke(Array.from({ length: 20 }, (_, i) => [W * 0.47 + i * 3, H * 0.8])); log.push('faces=' + S.notes.length);
+    setTool('pin'); stroke([[W * 0.5, H * 0.42]]); log.push('pin=' + S.notes.length);
+    const full = S.notes.length;
+    undo(false); undo(false); log.push('undo2=' + S.notes.length);
+    undo(true); log.push('redo=' + S.notes.length);
+    setTool('eraser'); stroke([[W * 0.4, H * 0.5]]); stroke([[W * 0.45, H * 0.5]]); log.push('erase=' + S.notes.length);
+    setTool('orbit'); document.activeElement.blur(); renderRight();
+    const txt = log.join(' ') + ' kinds=' + S.notes.map((n) => n.kind).join(',') + ' anchors=' + S.notes.filter((n) => n.anchor).length + ' of ' + full;
+    document.title = 'TEST ' + txt; toast(txt, false, 60000);
+    return;
+  }
+  if (t === 'shotsave') {
+    $('[data-lt="shots"]').click(); view.frame('front');
+    const b = [...document.querySelectorAll('#tree button')].find((x) => /Save the current view/.test(x.textContent));
+    if (b) b.click();
+    await new Promise((r) => setTimeout(r, 900));
+    toast('shots=' + ((S.asset && S.asset.shots) || []).length, false, 60000);
+    return;
+  }
   if (t === 'critique') return sendCritique();
   if (t === 'export') return exportDialog();
   if (t === 'vmenu') return versionMenu(S.vid);

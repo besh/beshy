@@ -40,6 +40,9 @@ export class View {
     this.matWire = new THREE.MeshBasicMaterial({ color: 0xf2b15c, wireframe: true });
     this.matTopo = new THREE.MeshStandardMaterial({ color: 0xb9b3aa, roughness: 0.8, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     this.matTopoWire = new THREE.MeshBasicMaterial({ color: 0x17181b, wireframe: true, transparent: true, opacity: 0.6 });
+    this.matMatcap = new THREE.MeshMatcapMaterial({ matcap: makeMatcap(), color: 0xffffff });
+    this.matNormal = new THREE.MeshNormalMaterial();
+    this.spinning = false;
     this.checkerTex = makeChecker();
     this.matNoUV = new THREE.MeshBasicMaterial({ color: 0xff3d8b });
     this.hlMat = new THREE.MeshBasicMaterial({ color: 0xff9a1f, transparent: true, opacity: 0.6, side: THREE.DoubleSide,
@@ -87,6 +90,10 @@ export class View {
       s.overrideMaterial = this.matTopoWire; r.render(s, c);
     } else if (this.mode === 'clay') {
       s.overrideMaterial = this.matClay; r.render(s, c);
+    } else if (this.mode === 'matcap') {
+      s.overrideMaterial = this.matMatcap; r.render(s, c);
+    } else if (this.mode === 'normals') {
+      s.overrideMaterial = this.matNormal; r.render(s, c);
     } else {
       r.render(s, c);
     }
@@ -156,6 +163,20 @@ export class View {
     this.camera.lookAt(this.center);
     this.onCamera && this.onCamera();
     this.request();
+  }
+
+  // Turntable: orbit the camera around the model until switched off.
+  setSpin(on) {
+    this.spinning = !!on && !!this.controls;
+    if (!this.controls) return;
+    this.controls.autoRotate = this.spinning;
+    this.controls.autoRotateSpeed = 4;
+    const tick = () => {
+      if (!this.spinning) return;
+      this.controls.update();
+      requestAnimationFrame(tick);
+    };
+    if (this.spinning) requestAnimationFrame(tick);
   }
 
   getCam() {
@@ -246,7 +267,7 @@ export class View {
   // Image textures in the loaded model, plus materials that are only a flat colour.
   textures() {
     const maps = new Map(), flat = new Map();
-    const SLOTS = [['map', 'Base colour'], ['normalMap', 'Normal'], ['roughnessMap', 'Roughness / metallic'], ['metalnessMap', 'Roughness / metallic'], ['emissiveMap', 'Emission'], ['aoMap', 'Occlusion']];
+    const SLOTS = [['map', 'Base colour'], ['normalMap', 'Normal'], ['roughnessMap', 'Rough+metal'], ['metalnessMap', 'Rough+metal'], ['emissiveMap', 'Emission'], ['aoMap', 'Occlusion']];
     if (this.root) this.root.traverse((o) => {
       if (!o.isMesh || !o.userData.lit) return;
       for (const m of Array.isArray(o.userData.lit) ? o.userData.lit : [o.userData.lit]) {
@@ -267,6 +288,28 @@ export class View {
     this.hlMesh.geometry = g;
     this.request();
   }
+}
+
+// A soft studio "lit sphere" used by the Matcap mode: shows form and surface flow without materials.
+function makeMatcap() {
+  const N = 256, c = document.createElement('canvas');
+  c.width = c.height = N;
+  const x = c.getContext('2d'), img = x.createImageData(N, N), L = [-0.45, 0.6, 0.66], R = [0.7, -0.2, 0.3];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const u = (i + 0.5) / N * 2 - 1, v = 1 - (j + 0.5) / N * 2, r2 = Math.min(u * u + v * v, 1), z = Math.sqrt(1 - r2);
+    const d = Math.max(0, u * L[0] + v * L[1] + z * L[2]), rim = Math.max(0, u * R[0] + v * R[1] + z * R[2]);
+    const spec = Math.pow(Math.max(0, 2 * (u * L[0] + v * L[1] + z * L[2]) * z - L[2]), 28);
+    const fres = Math.pow(1 - z, 2.2);
+    const k = 0.13 + 0.72 * d + 0.16 * rim + 0.5 * spec - 0.22 * fres, o = (j * N + i) * 4;
+    img.data[o] = Math.max(0, Math.min(255, 255 * (k * 0.86 + 0.02)));
+    img.data[o + 1] = Math.max(0, Math.min(255, 255 * (k * 0.80 + 0.02)));
+    img.data[o + 2] = Math.max(0, Math.min(255, 255 * (k * 0.74 + 0.03)));
+    img.data[o + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 function makeChecker() {

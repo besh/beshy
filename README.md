@@ -16,7 +16,7 @@ Claude Code or Codex installed and signed in.
 
 - **Import** a `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Beshy copies it into
   its library as version V01; your original file is never modified.
-- **Review**: orbit the model, switch Lit / Clay / Wire / Unlit, then draw on it with the
+- **Review**: orbit the model, switch Lit / Clay / Wire / Unlit / Matcap / Normals, then draw on it with the
   tools on the left edge of the viewport (pen, circle, arrow, box, text, face paint, 3D pin).
   Each mark becomes a numbered note. Notes remember the camera they were drawn from.
   Ctrl+Z / Ctrl+Y undo and redo.
@@ -25,6 +25,9 @@ Claude Code or Codex installed and signed in.
 - **Generate revision** sends the marked-up screenshots, notes, reference art and the
   `.blend` to the AI agent. It edits the model in headless Blender, renders its own
   check views (shown live in the job card), and the result appears as the next version.
+- Under the send button, pick the **subscription, model and effort for this send** without touching
+  your defaults, and ask for **2 or 3 takes**: separate agents work the same brief in parallel and
+  each lands as its own version. Up to four AI jobs run at once, across any assets.
 - **Retopology** tab: wireframe view and triangle counts; ask for a triangle target, clean
   quads or a game-ready pass, optionally keeping UVs and textures working.
 - **UV** tab: checker view and the UV layout; ask for an unwrap or repack.
@@ -36,7 +39,8 @@ Claude Code or Codex installed and signed in.
 - **Reference**: drop or paste concept art. The AI sees it, and you can overlay it on the viewport.
 - **Sketch**: draw or load a sketch, describe it, set corner roundness, detail and palette,
   and get a first version built from nothing.
-- **Export** writes FBX, GLB, OBJ, STL or a `.blend` to any folder.
+- **Export** writes FBX, GLB, OBJ, STL, a `.blend` or a turntable MP4 to any folder.
+- **Turntable** (R, or the spin button) orbits the model in the viewport.
 - **Open in Blender** opens the selected version's `.blend` for hand edits. Beshy reloads the
   version when you come back to its window.
 - Drag a model file onto the window to import it.

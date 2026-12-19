@@ -80,7 +80,7 @@ select option { background: #1e1f22; }
 .ref:hover button { opacity: 1; }
 .refdrop { grid-column: 1 / -1; border: 1.5px dashed var(--line2); border-radius: 8px; color: var(--dim); padding: 14px 10px; text-align: center; font-size: 12.5px; }
 
-.toolbar { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; flex: none; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; flex: none; }
 .seg { display: flex; gap: 2px; background: #17181a; border: 1px solid var(--line); border-radius: 9px; padding: 2px; }
 .seg button { background: none; border: 1px solid transparent; border-radius: 7px; padding: 5px 12px; cursor: pointer; color: var(--dim); display: flex; gap: 7px; align-items: center; }
 .seg button:hover { color: var(--text); }
@@ -244,3 +244,13 @@ input[type=range] { accent-color: var(--acc); width: 110px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #3a3c42; border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+.aipick { display: flex; gap: 6px; margin-top: 10px; }
+.aipick select { flex: 1 1 0; min-width: 0; background: #17181a; color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 5px 4px; font: inherit; font-size: 12.5px; }
+.aipick select#takes { flex: 0 0 70px; }
+.aipick select[data-ai=provider] { flex: 0 0 74px; }
+.aipick select[data-ai=effort] { flex: 0 0 84px; }
+.card.job + .card.job { margin-top: 8px; }
+.jobprev.mini { max-height: 90px; width: auto; display: block; margin-top: 6px; }
+.iconbtn.on { color: var(--acc2); }
+.toolbar .seg button { padding: 5px 9px; gap: 6px; }
