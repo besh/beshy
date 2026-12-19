@@ -19,12 +19,13 @@ PORT = int(os.environ.get("BESHY_PORT", "47810"))
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODEL_EXT = (".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply")
 TASKS = {"revise": "Revise a model from review notes", "sketch": "Build a model from a sketch",
-         "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "critique": "Suggest review notes"}
-KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrapping", "texture": "Texturing", "sketch": "Building", "critique": "Reviewing"}
+         "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "rig": "Rig and animate", "critique": "Suggest review notes"}
+KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrapping", "texture": "Texturing", "rig": "Rigging", "sketch": "Building", "critique": "Reviewing"}
 
 os.makedirs(ASSETS, exist_ok=True)
 LOCK = threading.RLock()
-MAX_JOBS = 4
+MAX_JOBS = 4      # agents working at once
+MAX_QUEUE = 24    # running plus waiting
 LAST_PING = time.time()
 
 
@@ -686,6 +687,12 @@ def task_section(kind, payload, stats):
             target = int(float(r.get("target") or 0))
         except ValueError:
             target = 0
+        try:
+            pct = float(r.get("pct") or 0)
+        except ValueError:
+            pct = 0
+        if pct > 0 and tris:
+            target = max(int(tris * pct / 100), 1)
         target = target or max(tris // 2, 1)
         L = ["## Task: retopology",
              "The model currently has about %s triangles. Bring it to about **%s triangles** (within 10%%)." % (format(tris, ","), format(target, ","))]
@@ -729,6 +736,49 @@ def task_section(kind, payload, stats):
                 "`UV_GRID` image), render the views, and look for stretching or uneven square sizes. Remove the checker and restore "
                 "the original materials before you finish.",
                 "- In SUMMARY.md say how many islands each object ended up with."]
+    if kind == "rig":
+        clips = [str(c) for c in (r.get("clips") or []) if str(c).strip()]
+        typ = {"humanoid": "It is a humanoid biped: root, pelvis, 2-3 spine bones, neck, head, clavicle / upper arm / forearm / hand per side "
+                           "(fingers only if the mesh has separate fingers), thigh / calf / foot / toe per side.",
+               "quadruped": "It is a quadruped: root, pelvis, spine chain, neck, head, tail if present, and four legs with correct joint directions.",
+               "prop": "It is a mechanical object or prop: one bone per part that should move (lids, wheels, levers, antennas), parented in a "
+                       "sensible hierarchy under a root, each mesh part weighted 100% to its bone.",
+               }.get(r.get("type"), "Decide what kind of thing it is (humanoid, quadruped, prop with moving parts) from the mesh and build the "
+                                    "skeleton that suits it.")
+        naming = {"unreal": "Name bones like the Unreal mannequin: root, pelvis, spine_01, spine_02, spine_03, neck_01, head, clavicle_l, "
+                            "upperarm_l, lowerarm_l, hand_l, thigh_l, calf_l, foot_l, ball_l (and _r).",
+                  "unity": "Name bones the Mixamo / Unity humanoid way: Hips, Spine, Spine1, Spine2, Neck, Head, LeftShoulder, LeftArm, "
+                           "LeftForeArm, LeftHand, LeftUpLeg, LeftLeg, LeftFoot, LeftToeBase (and Right...).",
+                  }.get(r.get("naming"), "Use plain Blender names with .L / .R suffixes (spine, upperarm.L, forearm.L, thigh.L, shin.L, foot.L).")
+        L = ["## Task: rig and animate"]
+        if r.get("keepRig"):
+            L += ["The model already has a skeleton. Keep its armature, bone names and skin weights exactly as they are; only add the "
+                  "animations listed below (and fix a weight only where an animation shows the mesh tearing)."]
+        else:
+            L += ["Give the model a skeleton and skin it so it can be posed and animated in a game engine.",
+                  "- " + typ, "- " + naming,
+                  "- Fit the bones to this mesh: measure joint positions from the geometry (per-part bounds, where limbs narrow, material "
+                  "borders) rather than guessing. One armature object named `Armature`, root bone at the origin on the ground, bones' "
+                  "roll consistent so limbs bend the right way.",
+                  "- Skin with an Armature modifier on every mesh. Try automatic weights first (`parent_set(type='ARMATURE_AUTO')`); if heat "
+                  "weighting fails, assign weights by script from bone distance. Rigid parts (helmet, eyes, buckles, accessories) get 100% "
+                  "of one bone. Limit to 4 influences per vertex and normalise.",
+                  "- Test it: pose the extremes (arms up and forward, elbow and knee bent 90 degrees, head turned, spine bent), render, and "
+                  "fix weights wherever the mesh tears, collapses or drags a neighbouring part. Then return to the rest pose."]
+        L += ["- The mesh shape, materials, UVs and object names must not change, and the rest pose must look identical to before "
+              "(compare renders)."]
+        if clips:
+            L += ["- Animations to make, each as its own Action with exactly this name: %s. 30 fps, in place (the root does not travel), "
+                  "looping cleanly where the motion is cyclic (first and last frame match), with weight shift, overlap and easing so they "
+                  "read as alive rather than robotic. Typical lengths: Idle 2-3 s, Walk and Run one full cycle, Jump and Wave 1-2 s."
+                  % ", ".join("`%s`" % c for c in clips),
+                  "- So that every clip exports: push each Action onto its own NLA track on the armature (track name = action name), and "
+                  "leave the armature with no active action, in its rest pose at frame 1.",
+                  "- Render a few frames of each clip to check silhouettes and that feet and hands do not pass through the body."]
+        else:
+            L += ["- No animation clips were requested; deliver the skinned rig in its rest pose."]
+        L += ["- In SUMMARY.md list the bones (count and hierarchy in one line), how the weights were made, and each clip with its length."]
+        return L
     if kind == "texture":
         res = int(r.get("res") or 2048)
         maps = r.get("maps") or {}
@@ -974,7 +1024,17 @@ def job_thread(job, payload):
     d = job.dir
     ok = False
     try:
-        job.status, job.phase = "preparing", "Preparing files"
+        job.phase = "Waiting for a free slot"
+        while True:
+            with LOCK:
+                if sum(1 for j in JOBS.values() if j.status in ("preparing", "agent", "exporting")) < MAX_JOBS:
+                    job.status = "preparing"
+                    break
+            if job.cancel:
+                raise RuntimeError("Cancelled while waiting.")
+            time.sleep(1)
+        job.started = time.time()
+        job.phase = "Preparing files"
         asset = load_asset(job.aid)
         blender = blender_path()
         ver = blender_info(blender)["version"]
@@ -1057,8 +1117,8 @@ def job_thread(job, payload):
 def start_job(kind, aid, payload, title):
     with LOCK:
         live = [j for j in JOBS.values() if j.status in ("queued", "preparing", "agent", "exporting")]
-        if len(live) >= MAX_JOBS:
-            raise RuntimeError("%d AI jobs are already running. Wait for one to finish or cancel it." % MAX_JOBS)
+        if len(live) >= MAX_QUEUE:
+            raise RuntimeError("%d AI jobs are already queued. Wait for some to finish or cancel them." % MAX_QUEUE)
         if kind == "critique" and any(j.aid == aid and j.kind == "critique" for j in live):
             raise RuntimeError("The AI is already reviewing this asset.")
         resolve_task(kind, payload.get("ai"))  # fail fast with a readable message
@@ -1334,6 +1394,55 @@ class H(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return {"asset": load_asset(aid)}
+        if rest == "/versions/add":
+            # An outside agent (or a script) hands a finished model back as the next version.
+            src = os.path.abspath(str(b.get("path") or ""))
+            if not os.path.isfile(src) or not src.lower().endswith(MODEL_EXT):
+                raise RuntimeError("path must be an existing model file (%s)." % ", ".join(MODEL_EXT))
+            with LOCK:
+                nv = next_version_id(aid)
+                nd = version_dir(aid, nv)
+                os.makedirs(nd)
+            try:
+                blender_run(None, "import", {"src": src, "out": os.path.join(nd, "model.blend")})
+                finish_version(aid, nv, {"kind": "agent", "base": str(b.get("base") or ""), "source": src,
+                                         "title": "Returned by " + (str(b.get("by") or "an outside agent"))[:60],
+                                         "summary": str(b.get("summary") or "").strip()[:6000]})
+            except Exception:
+                shutil.rmtree(nd, ignore_errors=True)
+                raise
+            return {"asset": load_asset(aid), "version": nv}
+        if rest == "/handoff":
+            # Same brief a Beshy agent would get, written to a folder for an agent that lives somewhere else (T3, a terminal).
+            kind = b.get("kind") or "revise"
+            if kind not in TASKS or kind in ("sketch", "critique"):
+                raise RuntimeError("unknown task")
+            base = b.get("base") or ""
+            asset = load_asset(aid)
+            if not os.path.isdir(version_dir(aid, base)):
+                raise RuntimeError("no such version")
+            d = os.path.join(WORK, "handoff", "%s_%s_%s" % (aid, base, time.strftime("%m%d_%H%M%S")))
+            os.makedirs(d)
+            shutil.copy2(os.path.join(version_dir(aid, base), "model.blend"), os.path.join(d, "model.blend"))
+            blender = blender_path()
+            write_revise_brief(d, asset, base, b, blender, blender_info(blender)["version"], kind)
+            add = "http://127.0.0.1:%d/api/assets/%s/versions/add" % (PORT, aid)
+            with open(os.path.join(d, "BRIEF.md"), "a", encoding="utf8") as f:
+                f.write("\n\n## Handing the result back to Beshy\n"
+                        "You are not running inside Beshy, so nothing collects your result automatically.\n"
+                        "- If this asset is generated by a script or pipeline in the project you are working in (source of this asset: `%s`), "
+                        "prefer fixing it there so the change survives regeneration, then export the result. Otherwise edit `model.blend` in this folder.\n"
+                        "- When the model is done, register it as the next version so the artist can review it (Beshy must be running):\n\n"
+                        "      curl -s -X POST %s -H \"X-Beshy: 1\" -H \"Content-Type: application/json\" "
+                        "-d \"{\\\"path\\\": \\\"<absolute path to the .blend/.glb/.fbx>\\\", \\\"base\\\": \\\"%s\\\", "
+                        "\\\"by\\\": \\\"<who you are>\\\", \\\"summary\\\": \\\"<what you changed, plain text>\\\"}\"\n\n"
+                        "  Use forward slashes in the path. The reply names the new version.\n"
+                        "- `%s` describes the rest of Beshy's local API and where its files live.\n"
+                        % (asset.get("source") or "unknown", add, base, os.path.join(ROOT, "AGENTS.md")))
+            prompt = ("I reviewed the 3D model \"%s\" (%s) in Beshy and left notes. Read %s and look at the images in its input folder, "
+                      "then make the changes and register the result as a new Beshy version the way the end of that brief describes."
+                      % (asset["name"], base, os.path.join(d, "BRIEF.md")))
+            return {"dir": d, "prompt": prompt}
         if rest == "/revise":
             kind = b.get("kind") or "revise"
             if kind not in TASKS or kind == "sketch":
@@ -1353,6 +1462,28 @@ class H(BaseHTTPRequestHandler):
                 subprocess.Popen([blender_path(), os.path.join(vd, "model.blend")], env=clean_env(),
                                  creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
                 return {"ok": True}
+            if act == "check":
+                blend, out = os.path.join(vd, "model.blend"), os.path.join(vd, "check.json")
+                if b.get("force") or not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(blend):
+                    blender_run(blend, "check", {"out": out})
+                return {"report": read_json(out, {})}
+            if act == "cleanup":
+                with LOCK:
+                    nv = next_version_id(aid)
+                    nd = version_dir(aid, nv)
+                    os.makedirs(nd)
+                try:
+                    nb = os.path.join(nd, "model.blend")
+                    shutil.copy2(os.path.join(vd, "model.blend"), nb)
+                    rep = os.path.join(nd, "cleanup.json")
+                    blender_run(nb, "cleanup", {"out": rep})
+                    r = read_json(rep, {}) or {}
+                    finish_version(aid, nv, {"kind": "cleanup", "base": vid, "title": "Mesh cleanup",
+                                             "summary": r.get("summary") or "Mesh cleaned up."})
+                except Exception:
+                    shutil.rmtree(nd, ignore_errors=True)
+                    raise
+                return {"asset": load_asset(aid), "version": nv}
             if act == "rerun":
                 pl = read_json(os.path.join(vd, "request.json"))
                 meta = read_json(os.path.join(vd, "meta.json"), {}) or {}
@@ -1394,7 +1525,14 @@ class H(BaseHTTPRequestHandler):
                                 {"out": out, "seconds": b.get("seconds", 6), "size": b.get("size", 1080),
                                  "clay": 1 if b.get("clay") else 0}, timeout=1500)
                 else:
-                    blender_run(os.path.join(vd, "model.blend"), "export_as", {"format": fmt, "out": out})
+                    lods = [int(x) for x in (b.get("lods") or []) if 1 <= int(x) < 100][:4] if fmt in ("fbx", "glb", "obj") else []
+                    blender_run(os.path.join(vd, "model.blend"), "export_as", {"format": fmt, "out": out, "lods": lods},
+                                timeout=1200)
+                    if lods:
+                        s = load_settings()
+                        s["lastExport"] = folder
+                        save_settings(s)
+                        return {"path": out, "lods": len(lods)}
                 s = load_settings()
                 s["lastExport"] = folder
                 save_settings(s)

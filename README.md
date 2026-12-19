@@ -32,6 +32,14 @@ Claude Code or Codex installed and signed in.
   to get another result from the same brief.
 - Rigged models show an **Animation** picker in the viewport to play their clips.
 - Press **?** for the keyboard shortcuts.
+- **Rig** tab: ask for a skeleton (humanoid, four-legged or prop; plain, Unreal or Unity bone names)
+  and animation clips (Idle, Walk, Run, Jump, Wave). Bones are drawn over the model and clips play in the viewport.
+- **Mesh health** (in the Retopology tab) checks for stray geometry, flipped faces, duplicate vertices,
+  unapplied scale and missing UVs without any AI, and can fix what is safe to fix as a new version.
+- **Run on several assets** sends the current tab's task to many assets; four agents work at a time, the rest queue.
+- **Hand this to my own agent** writes the brief, marked-up screenshots and model to `workspace/handoff/`
+  and copies a prompt for an agent elsewhere (a T3 thread, a terminal). That agent registers its result
+  back as the next version. `AGENTS.md` documents the local API for agents.
 - **Retopology** tab: wireframe view and triangle counts; ask for a triangle target, clean
   quads or a game-ready pass, optionally keeping UVs and textures working.
 - **UV** tab: checker view and the UV layout; ask for an unwrap or repack.
@@ -43,7 +51,7 @@ Claude Code or Codex installed and signed in.
 - **Reference**: drop or paste concept art. The AI sees it, and you can overlay it on the viewport.
 - **Sketch**: draw or load a sketch, describe it, set corner roundness, detail and palette,
   and get a first version built from nothing.
-- **Export** writes FBX, GLB, OBJ, STL, a `.blend` or a turntable MP4 to any folder.
+- **Export** writes FBX, GLB, OBJ, STL, a `.blend` or a turntable MP4 to any folder, optionally with LOD files at 50%, 25% and 12%.
 - **Turntable** (R, or the spin button) orbits the model in the viewport.
 - **Open in Blender** opens the selected version's `.blend` for hand edits. Beshy reloads the
   version when you come back to its window.

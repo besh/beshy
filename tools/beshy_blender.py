@@ -318,8 +318,25 @@ def cmd_export(a):
 
 
 def cmd_export_as(a):
-    """Full-quality export for use outside Beshy (game engines, other tools)."""
+    """Full-quality export for use outside Beshy (game engines, other tools). Optional LOD files beside it."""
     fmt, out = a["format"], os.path.abspath(a["out"])
+    export_one(fmt, out)
+    base, ext = os.path.splitext(out)
+    for i, pct in enumerate(a.get("lods") or [], 1):
+        for o in bpy.context.scene.objects:
+            if o.type != "MESH":
+                continue
+            if o.data.shape_keys:      # Decimate cannot run over shape keys: bake the current mix in (this copy is never saved)
+                dg = bpy.context.evaluated_depsgraph_get()
+                o.data = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+            m = o.modifiers.get("BeshyLOD") or o.modifiers.new("BeshyLOD", "DECIMATE")
+            m.ratio = max(0.01, min(1.0, float(pct) / 100.0))
+        export_one(fmt, "%s_LOD%d%s" % (base, i, ext))
+    print("BESHY_OK export_as", out)
+
+
+def export_one(fmt, out):
+    has_anim = any(o.type == "ARMATURE" for o in bpy.context.scene.objects) and bool(bpy.data.actions)
     if fmt == "glb":
         kw = dict(filepath=out, export_format="GLB", export_apply=True, use_visible=True, export_yup=True)
         try:
@@ -329,7 +346,7 @@ def cmd_export_as(a):
     elif fmt == "fbx":
         bpy.ops.export_scene.fbx(filepath=out, use_selection=False, use_visible=True, apply_scale_options="FBX_SCALE_ALL",
                                  object_types={"MESH", "ARMATURE", "EMPTY"}, use_mesh_modifiers=True,
-                                 mesh_smooth_type="FACE", add_leaf_bones=False, bake_anim=False,
+                                 mesh_smooth_type="FACE", add_leaf_bones=False, bake_anim=has_anim,
                                  path_mode="COPY", embed_textures=True)
     elif fmt == "obj":
         bpy.ops.wm.obj_export(filepath=out, apply_modifiers=True, export_materials=True, path_mode="COPY")
@@ -337,7 +354,143 @@ def cmd_export_as(a):
         bpy.ops.wm.stl_export(filepath=out, apply_modifiers=True)
     else:
         raise SystemExit("beshy: unknown export format " + fmt)
-    print("BESHY_OK export_as", out)
+
+
+def mesh_report(o):
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.verts.ensure_lookup_table()
+    r = {"name": o.name, "verts": len(bm.verts), "faces": len(bm.faces),
+         "tris": sum(len(f.verts) - 2 for f in bm.faces),
+         "nonmanifold": sum(1 for e in bm.edges if len(e.link_faces) > 2),
+         "open_edges": sum(1 for e in bm.edges if len(e.link_faces) == 1),
+         "loose_verts": sum(1 for v in bm.verts if not v.link_edges),
+         "loose_edges": sum(1 for e in bm.edges if not e.link_faces),
+         "zero_faces": sum(1 for f in bm.faces if f.calc_area() < 1e-12),
+         "ngons": sum(1 for f in bm.faces if len(f.verts) > 4),
+         "doubles": len(bmesh.ops.find_doubles(bm, verts=bm.verts, dist=1e-5)["targetmap"]),
+         "no_uv": 0 if o.data.uv_layers else 1,
+         "scale": [round(v, 4) for v in o.scale],
+         "shape_keys": bool(o.data.shape_keys)}
+    before = [f.normal.copy() for f in bm.faces]
+    if bm.faces:
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    r["flipped"] = sum(1 for f, n in zip(bm.faces, before) if f.normal.dot(n) < 0)
+    # Duplicates that sit where separate parts touch are not a fault: merging them would weld the parts.
+    r["touching"] = 0
+    if r["doubles"]:
+        n0 = r["nonmanifold"]
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        if sum(1 for e in bm.edges if len(e.link_faces) > 2) > n0:
+            r["touching"], r["doubles"] = r["doubles"], 0
+    bm.free()
+    r["bad_scale"] = 1 if any(abs(abs(v) - 1) > 1e-3 for v in o.scale) else 0
+    r["neg_scale"] = 1 if (o.scale[0] * o.scale[1] * o.scale[2]) < 0 else 0
+    return r
+
+
+CHECKS = [("nonmanifold", "bad", "edges shared by more than two faces"), ("zero_faces", "bad", "zero-area faces"),
+          ("flipped", "bad", "faces pointing the wrong way"), ("loose_verts", "bad", "stray vertices"),
+          ("loose_edges", "bad", "stray edges"), ("neg_scale", "bad", "objects with negative scale"),
+          ("doubles", "warn", "duplicate vertices that could be merged"), ("bad_scale", "warn", "objects whose scale is not applied"),
+          ("ngons", "warn", "faces with more than four sides"), ("no_uv", "warn", "objects without UVs"),
+          ("touching", "info", "duplicate vertices where separate parts touch (normal for layered models, left alone)"),
+          ("open_edges", "info", "open border edges (fine for clothes and hair, a hole if the mesh should be solid)")]
+FIXABLE = ("zero_faces", "flipped", "loose_verts", "loose_edges", "doubles", "bad_scale")
+
+
+def scene_report():
+    objs = [mesh_report(o) for o in bpy.context.scene.objects if o.type == "MESH"]
+    issues = []
+    for key, level, text in CHECKS:
+        n = sum(o[key] for o in objs)
+        if n:
+            issues.append({"key": key, "level": level, "text": text, "count": n,
+                           "objects": [o["name"] for o in objs if o[key]][:6]})
+    return {"objects": objs, "issues": issues, "tris": sum(o["tris"] for o in objs),
+            "fixable": any(i["key"] in FIXABLE for i in issues)}
+
+
+def cmd_check(a):
+    rep = scene_report()
+    with open(a["out"], "w", encoding="utf8") as f:
+        json.dump(rep, f)
+    print("BESHY_OK check", len(rep["issues"]))
+
+
+def cmd_cleanup(a):
+    """Deterministic mesh repair: no AI. Merges duplicates, removes strays and degenerate faces, fixes normals, applies scale."""
+    import bmesh
+    from mathutils import Matrix
+    before = scene_report()
+    skipped = []
+    for o in [o for o in bpy.context.scene.objects if o.type == "MESH"]:
+        me = o.data
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        loose = [v for v in bm.verts if not v.link_edges]
+        if loose:
+            bmesh.ops.delete(bm, geom=loose, context="VERTS")
+        le = [e for e in bm.edges if not e.link_faces]
+        if le:
+            bmesh.ops.delete(bm, geom=le, context="EDGES")
+        if not me.shape_keys:
+            bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-6)
+        # Merging duplicates is only safe if it does not weld separate parts into edges with three or more faces.
+        t = bm.copy()
+        n0 = sum(1 for e in t.edges if len(e.link_faces) > 2)
+        dup = len(bmesh.ops.find_doubles(t, verts=t.verts, dist=1e-5)["targetmap"])
+        bmesh.ops.remove_doubles(t, verts=t.verts, dist=1e-5)
+        merge_ok = sum(1 for e in t.edges if len(e.link_faces) > 2) <= n0
+        t.free()
+        if dup and not merge_ok:
+            skipped.append("left %s duplicate vertices on %s alone, because merging them would weld separate parts together"
+                           % (format(dup, ","), o.name))
+        bm.to_mesh(me)
+        bm.free()
+        me.update()
+        # Operators (not bmesh) for these two, because they keep shape keys intact.
+        for x in bpy.context.scene.objects:
+            x.select_set(False)
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        try:
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            if merge_ok:
+                bpy.ops.mesh.remove_doubles(threshold=1e-5)
+            bpy.ops.mesh.normals_make_consistent(inside=False)
+            bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception as e:
+            skipped.append("could not edit %s (%s)" % (o.name, e))
+        if any(abs(abs(v) - 1) > 1e-3 for v in o.scale):
+            rigged = o.parent is not None or o.children or any(m.type == "ARMATURE" for m in o.modifiers)
+            if rigged:
+                skipped.append("left the scale of %s alone because it is rigged or parented" % o.name)
+            elif me.users > 1:
+                skipped.append("left the scale of %s alone because its mesh is shared" % o.name)
+            else:
+                try:
+                    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+                except Exception as e:
+                    skipped.append("could not apply the scale of %s (%s)" % (o.name, e))
+    bpy.context.view_layer.update()
+    after = scene_report()
+    b = {i["key"]: i["count"] for i in before["issues"]}
+    c = {i["key"]: i["count"] for i in after["issues"]}
+    lines = []
+    for key, _, text in CHECKS:
+        if b.get(key, 0) != c.get(key, 0):
+            lines.append("%s: %s before, %s after" % (text[0].upper() + text[1:].split(" (")[0], format(b.get(key, 0), ","), format(c.get(key, 0), ",")))
+    summary = "Automatic mesh cleanup, no AI involved. " + ("\n\n" + "\n".join(lines) if lines else "Nothing needed fixing.")
+    if skipped:
+        summary += "\n\nNot done: " + "; ".join(skipped) + "."
+    summary += "\n\nTriangles: %s before, %s after." % (format(before["tris"], ","), format(after["tris"], ","))
+    bpy.ops.wm.save_mainfile()
+    with open(a["out"], "w", encoding="utf8") as f:
+        json.dump({"summary": summary, "before": before["issues"], "after": after["issues"]}, f)
+    print("BESHY_OK cleanup")
 
 
 def cmd_views(a):
@@ -470,7 +623,7 @@ def cmd_inspect(a):
 if __name__ == "__main__":
     cmd, a = parse_args()
     fn = {"import": cmd_import, "export": cmd_export, "export_as": cmd_export_as, "views": cmd_views,
-          "turntable": cmd_turntable, "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
+          "turntable": cmd_turntable, "check": cmd_check, "cleanup": cmd_cleanup, "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
     if not fn:
         raise SystemExit("beshy_blender: unknown command " + cmd)
     try:

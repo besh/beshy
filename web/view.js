@@ -121,6 +121,7 @@ export class View {
     this.clips = gltf.animations || [];
     this.mixer = this.clips.length ? new THREE.AnimationMixer(this.root) : null;
     this.playing = -1;
+    if (this.boneHelper) { this.helpers.remove(this.boneHelper); this.boneHelper.dispose && this.boneHelper.dispose(); this.boneHelper = null; }
     this.scene.add(this.root);
     this.root.updateMatrixWorld(true);
     this.root.traverse((o) => {
@@ -181,6 +182,23 @@ export class View {
       requestAnimationFrame(tick);
     };
     if (this.spinning) requestAnimationFrame(tick);
+  }
+
+  rigInfo() {
+    let bones = 0, skinned = 0;
+    if (this.root) this.root.traverse((o) => { if (o.isBone) bones++; if (o.isSkinnedMesh) skinned++; });
+    return { bones, skinned };
+  }
+
+  setBones(on) {
+    this.showBones = !!on;
+    if (on && !this.boneHelper && this.root && this.rigInfo().bones) {
+      this.boneHelper = new THREE.SkeletonHelper(this.root);
+      this.boneHelper.material.depthTest = false;
+      this.helpers.add(this.boneHelper);
+    }
+    if (this.boneHelper) this.boneHelper.visible = this.showBones;
+    this.request();
   }
 
   // Play one of the model's animation clips; -1 goes back to the pose the file was saved in.
