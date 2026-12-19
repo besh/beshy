@@ -1,0 +1,33 @@
+# Starts the Beshy server on Blender's bundled Python and opens the app window.
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$blender = $null
+$settings = Join-Path $root 'workspace\settings.json'
+if (Test-Path $settings) {
+    try { $b = (Get-Content $settings -Raw | ConvertFrom-Json).blender; if ($b -and (Test-Path $b)) { $blender = $b } } catch {}
+}
+if (-not $blender) {
+    $cands = @()
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ($pf) { $cands += Get-ChildItem -Path (Join-Path $pf 'Blender Foundation') -Filter blender.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName } }
+    }
+    $steam = Join-Path ${env:ProgramFiles(x86)} 'Steam\steamapps\common\Blender\blender.exe'
+    if (Test-Path $steam) { $cands += $steam }
+    $cmd = Get-Command blender -ErrorAction SilentlyContinue
+    if ($cmd) { $cands += $cmd.Source }
+    $blender = $cands | Select-Object -First 1
+}
+$python = $null
+if ($blender) {
+    $python = Get-ChildItem -Path (Split-Path -Parent $blender) -Filter python.exe -Recurse -Depth 3 -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like '*\python\bin\python.exe' } | Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $python) {
+    $cmd = Get-Command py -ErrorAction SilentlyContinue
+    if ($cmd) { $python = $cmd.Source }
+}
+if (-not $python) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show("Beshy needs Blender (4.2 or newer). Install it from blender.org, then start Beshy again.", "Beshy") | Out-Null
+    exit 1
+}
+Start-Process -FilePath $python -ArgumentList ('"' + (Join-Path $root 'server\beshy_server.py') + '"') -WorkingDirectory $root -WindowStyle Hidden

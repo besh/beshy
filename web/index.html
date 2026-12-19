@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Beshy</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand"><span class="logo"></span><b>Beshy</b></div>
+    <div class="sep"></div>
+    <div id="crumb" class="crumb"></div>
+    <div class="grow"></div>
+    <div id="blenderChip" class="chip"></div>
+    <button id="aiChip" class="chip btnchip" title="AI subscription and models"></button>
+    <button id="btnSettings" class="iconbtn" title="Settings"></button>
+    <div class="sep"></div>
+    <button id="btnOpenBlender" class="btn primary"></button>
+  </header>
+
+  <aside id="left">
+    <section class="panel grow" id="assetsPanel">
+      <div class="phead"><span class="ptitle" id="assetsTitle"></span>
+        <div class="grow"></div>
+        <button id="btnImport" class="btn small"></button>
+        <button id="btnSketch" class="btn small"></button>
+      </div>
+      <div class="search"><input id="assetSearch" placeholder="Search assets..." spellcheck="false"></div>
+      <div id="tree" class="tree"></div>
+    </section>
+    <section class="panel" id="refPanel">
+      <div class="phead"><span class="ptitle" id="refTitle"></span><div class="grow"></div>
+        <button id="btnAddRef" class="btn small">Add</button>
+        <input id="refFile" type="file" accept="image/*" multiple hidden>
+      </div>
+      <div id="refs" class="refs"></div>
+    </section>
+  </aside>
+
+  <main id="center">
+    <div id="reviewPane">
+      <div class="toolbar">
+        <div class="seg" id="modeSeg"></div>
+        <div class="seg" id="viewSeg"></div>
+        <div class="grow"></div>
+        <button id="btnFrame" class="iconbtn" title="Frame the model (Home)"></button>
+        <button id="btnGrid" class="iconbtn on" title="Toggle grid (G)"></button>
+        <button id="btnRender" class="btn small" title="Render this exact view in Blender"></button>
+      </div>
+      <div id="vp" class="vp">
+        <canvas id="gl"></canvas>
+        <canvas id="gl2"></canvas>
+        <canvas id="ov"></canvas>
+        <div id="tools" class="tools"></div>
+        <div id="vpHint" class="vphint"></div>
+        <div id="vpInfo" class="vpinfo"></div>
+        <div id="vpEmpty" class="vpempty"></div>
+        <div id="vpBusy" class="vpbusy" hidden></div>
+        <div id="renderShot" class="rendershot" hidden><img alt=""><button class="btn small">Close Blender render</button></div>
+        <input id="textEntry" class="textentry" hidden placeholder="Type a note, press Enter">
+      </div>
+    </div>
+    <div id="sketchPane" hidden>
+      <div class="toolbar">
+        <div class="seg" id="sketchSeg"></div>
+        <div class="grow"></div>
+        <button id="btnSketchLoad" class="btn small">Load image</button>
+        <button id="btnSketchClear" class="btn small">Clear</button>
+        <button id="btnSketchClose" class="btn small">Back to review</button>
+        <input id="sketchFile" type="file" accept="image/*" hidden>
+      </div>
+      <div class="vp sketchvp"><canvas id="sketchCanvas" width="1400" height="1000"></canvas></div>
+    </div>
+  </main>
+
+  <aside id="right"></aside>
+
+  <footer id="bottom">
+    <div class="vhead"><span id="verIcon"></span><b>Versions</b></div>
+    <div class="vsep"></div>
+    <div id="versions" class="versions"></div>
+    <div class="vsep"></div>
+    <label class="toggle"><input id="cmpToggle" type="checkbox"><span></span> Compare</label>
+    <select id="cmpSelect" class="sel" title="Version to compare against"></select>
+    <div class="vsep"></div>
+    <span class="dim">Overlay</span>
+    <input id="cmpSlider" type="range" min="0" max="100" value="50">
+    <span id="cmpPct" class="pct">50%</span>
+  </footer>
+</div>
+<div id="modal" class="modal" hidden></div>
+<div id="toasts" class="toasts"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

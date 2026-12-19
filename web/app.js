@@ -1,0 +1,1041 @@
+// Beshy UI
+import { View, toBlender } from './view.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const RED = '#ff4d42';
+
+const ICONS = {
+  cursor: 'M4 3l7 17 2.5-7.5L21 10z', pen: 'M12 20h9 M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z',
+  eraser: 'M20 20H9L4 15a2 2 0 010-3l8-8a2 2 0 013 0l5 5a2 2 0 010 3l-7 8 M7 12l6 6', arrow: 'M5 19L19 5 M9 5h10v10',
+  box: 'M4 5h16v14H4z', circle: 'M12 3a9 9 0 100 18 9 9 0 000-18z', text: 'M5 5h14 M12 5v15 M9 20h6',
+  faces: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5', trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13',
+  sun: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5L19 19 M5 19l1.5-1.5 M17.5 6.5L19 5',
+  wire: 'M12 3a9 9 0 100 18 9 9 0 000-18z M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4z M12 11a3 3 0 100 6 3 3 0 000-6z',
+  target: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v4 M12 18v4 M2 12h4 M18 12h4', grid: 'M4 4h16v16H4z M4 10h16 M4 15h16 M10 4v16 M15 4v16',
+  gear: 'M12 9a3 3 0 100 6 3 3 0 000-6z M19 12a7 7 0 00-.1-1.3l2-1.6-2-3.4-2.4 1a7 7 0 00-2.2-1.3L14 3h-4l-.3 2.4a7 7 0 00-2.2 1.3l-2.4-1-2 3.4 2 1.6a7 7 0 000 2.6l-2 1.6 2 3.4 2.4-1a7 7 0 002.2 1.3L10 21h4l.3-2.4a7 7 0 002.2-1.3l2.4 1 2-3.4-2-1.6c.1-.4.1-.9.1-1.3z',
+  folder: 'M3 6h6l2 2h10v11H3z', chev: 'M6 9l6 6 6-6', chevr: 'M9 6l6 6-6 6', layers: 'M12 3l9 5-9 5-9-5z M3 13l9 5 9-5',
+  chat: 'M4 5h16v11H9l-5 4z', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z',
+  star: 'M12 3l2.7 5.6 6.1.8-4.5 4.2 1.2 6L12 16.8 6.5 19.6l1.2-6L3.2 9.4l6.1-.8z', more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+  x: 'M6 6l12 12 M18 6L6 18', file: 'M6 3h8l4 4v14H6z M14 3v4h4', up: 'M12 19V5 M6 11l6-6 6 6',
+  shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z', plus: 'M12 5v14 M5 12h14', cube: 'M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5',
+  pencil: 'M4 20l1-4L16.5 4.5a2.1 2.1 0 013 3L8 19z',
+};
+const ic = (n, extra = '') => `<svg class="ic" viewBox="0 0 24 24" ${extra}><path d="${ICONS[n] || ''}"/></svg>`;
+
+const S = {
+  state: null, assets: [], asset: null, vid: null, mode: 'lit', tool: 'orbit',
+  notes: [], preserve: [], instruction: '', active: null, job: null, center: 'review',
+  compare: false, cmpVid: null, search: '', closed: JSON.parse(localStorage.getItem('beshy.closed') || '{}'),
+};
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Beshy': '1' }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* not json */ }
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText || 'Request failed');
+  return j;
+}
+function toast(msg, err = false, ms = 4200) {
+  const d = document.createElement('div');
+  d.className = 'toast' + (err ? ' err' : '');
+  d.textContent = msg;
+  $('#toasts').append(d);
+  setTimeout(() => d.remove(), err ? 9000 : ms);
+}
+const fail = (e) => { console.error(e); toast(e.message || String(e), true); };
+window.addEventListener('error', (e) => api('/api/clientlog', { msg: `${e.message} @ ${e.filename}:${e.lineno}` }).catch(() => {}));
+window.addEventListener('unhandledrejection', (e) => api('/api/clientlog', { msg: 'rejection: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason) }).catch(() => {}));
+
+// ------------------------------------------------------------------ viewport
+const vp = $('#vp'), gl = $('#gl'), gl2 = $('#gl2'), ov = $('#ov');
+const view = new View(gl);
+const view2 = new View(gl2, view);
+let W = 10, H = 10;
+const dpr = () => Math.min(window.devicePixelRatio || 1, 2);
+
+view.onCamera = () => { if (S.compare) view2.request(); drawOverlay(); updateHint(); };
+new ResizeObserver(() => {
+  W = vp.clientWidth; H = vp.clientHeight;
+  if (W < 2 || H < 2) return;
+  ov.width = W * dpr(); ov.height = H * dpr();
+  view.resize(W, H); view2.resize(W, H);
+  drawOverlay();
+}).observe(vp);
+
+const toU = (x, y) => [(x - W / 2) / H, (y - H / 2) / H];
+const fromU = (u, w, h) => [u[0] * h + w / 2, u[1] * h + h / 2];
+const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+function sameCam(a, b) {
+  if (!a || !b) return false;
+  const d = dist3(a.pos, a.target) || 1;
+  return dist3(a.pos, b.pos) < d * 2e-3 && dist3(a.target, b.target) < d * 2e-3 && Math.abs(a.fov - b.fov) < 0.01;
+}
+const liveNotes = () => S.notes.filter((n) => !n.resolved);
+
+function shapePath(ctx, sh, w, h, k) {
+  const P = sh.pts.map((u) => fromU(u, w, h));
+  ctx.beginPath();
+  if (sh.type === 'pen') {
+    P.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+  } else if (sh.type === 'circle') {
+    const [a, b] = P;
+    ctx.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, 0, 0, Math.PI * 2);
+  } else if (sh.type === 'box') {
+    const [a, b] = P;
+    ctx.rect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+  } else if (sh.type === 'arrow') {
+    const [a, b] = P;
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = 15 * k;
+    ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+    ctx.moveTo(b[0] - L * Math.cos(ang - 0.45), b[1] - L * Math.sin(ang - 0.45)); ctx.lineTo(b[0], b[1]);
+    ctx.lineTo(b[0] - L * Math.cos(ang + 0.45), b[1] - L * Math.sin(ang + 0.45));
+  }
+}
+function drawShape(ctx, sh, w, h, k) {
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (sh.type === 'text') {
+    const p = fromU(sh.pts[0], w, h);
+    ctx.font = `600 ${17 * k}px "Segoe UI", sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4 * k; ctx.strokeStyle = 'rgba(15,15,18,.85)';
+    ctx.strokeText(sh.text, p[0], p[1]);
+    ctx.fillStyle = RED; ctx.fillText(sh.text, p[0], p[1]);
+  } else {
+    shapePath(ctx, sh, w, h, k);
+    ctx.lineWidth = 6 * k; ctx.strokeStyle = 'rgba(15,15,18,.45)'; ctx.stroke();
+    ctx.lineWidth = 3.2 * k; ctx.strokeStyle = RED; ctx.stroke();
+  }
+  ctx.restore();
+}
+function shapeBox(sh, w, h) {
+  const P = sh.pts.map((u) => fromU(u, w, h));
+  let x0 = Math.min(...P.map((p) => p[0])), x1 = Math.max(...P.map((p) => p[0]));
+  let y0 = Math.min(...P.map((p) => p[1])), y1 = Math.max(...P.map((p) => p[1]));
+  if (sh.type === 'text') { x1 = x0 + sh.text.length * 9 * (h / H); y0 -= 12 * (h / H); y1 += 12 * (h / H); }
+  return [x0, y0, x1, y1];
+}
+function noteBox(n, w, h) {
+  let b = null;
+  const add = (x0, y0, x1, y1) => { b = b ? [Math.min(b[0], x0), Math.min(b[1], y0), Math.max(b[2], x1), Math.max(b[3], y1)] : [x0, y0, x1, y1]; };
+  for (const sh of n.shapes) add(...shapeBox(sh, w, h));
+  for (let i = 0; i + 2 < n.tris.length; i += 9 * Math.max(1, Math.floor(n.tris.length / 9 / 80))) {
+    const p = view.project(n.tris.slice(i, i + 3));
+    const x = (p.x * 0.5 + 0.5) * w, y = (-p.y * 0.5 + 0.5) * h;
+    add(x, y, x, y);
+  }
+  return b;
+}
+function badgePos(n, w, h) {
+  if (n.shapes.length) {
+    const sh = n.shapes[0], b = shapeBox(sh, w, h);
+    if (sh.type === 'arrow' || sh.type === 'pen') return fromU(sh.pts[0], w, h);
+    if (sh.type === 'text') return [b[0] - 18 * (h / H), (b[1] + b[3]) / 2];
+    return [b[0] + (b[2] - b[0]) * 0.15, b[1] + (b[3] - b[1]) * 0.15];
+  }
+  const b = noteBox(n, w, h);
+  return b ? [b[0], b[1]] : null;
+}
+function drawBadge(ctx, n, w, h, k, active) {
+  const p = badgePos(n, w, h);
+  if (!p) return;
+  const r = 13 * k, x = p[0] - r * 0.7, y = p[1] - r * 0.7;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = RED; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 5 * k; ctx.fill();
+  ctx.shadowBlur = 0; ctx.lineWidth = 2 * k; ctx.strokeStyle = active ? '#ffd28a' : '#fff'; ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${14 * k}px "Segoe UI", sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(n.n), x, y + 0.5 * k);
+  ctx.restore();
+}
+function paintMarks(ctx, w, h, k, cam) {
+  for (const n of liveNotes()) {
+    const here = sameCam(n.cam, cam);
+    if (!here && n.shapes.length) continue;
+    if (here) for (const sh of n.shapes) drawShape(ctx, sh, w, h, k);
+    if (here || n.tris.length) drawBadge(ctx, n, w, h, k, n.id === S.active);
+  }
+}
+let drag = null;
+function drawOverlay() {
+  const ctx = ov.getContext('2d'), k = dpr();
+  ctx.clearRect(0, 0, ov.width, ov.height);
+  if (!S.asset || S.center !== 'review') return;
+  paintMarks(ctx, ov.width, ov.height, k, view.getCam());
+  if (drag && drag.shape && drag.shape.pts.length > 1) drawShape(ctx, drag.shape, ov.width, ov.height, k);
+}
+function updateHighlights() {
+  let flat = [];
+  for (const n of liveNotes()) if (n.tris.length) flat = flat.concat(n.tris);
+  if (drag && drag.tris) flat = flat.concat(drag.tris);
+  view.setHighlights(flat);
+}
+
+const TOOLS = [
+  ['orbit', 'cursor', 'Orbit and select (V). Drag to rotate, right-drag to pan, wheel to zoom.'],
+  ['pen', 'pen', 'Draw freehand (P)'], ['circle', 'circle', 'Circle a problem (C)'], ['arrow', 'arrow', 'Arrow (A)'],
+  ['box', 'box', 'Box (B)'], ['text', 'text', 'Text label (T)'], ['faces', 'faces', 'Paint faces on the model (F)'],
+  ['eraser', 'eraser', 'Erase a mark (E)'],
+];
+const TIPS = {
+  pen: 'Draw on the model. The view is locked while you mark it up.', circle: 'Drag a circle around the problem.',
+  arrow: 'Drag an arrow; it points at where you let go.', box: 'Drag a box around the area.', text: 'Click where the label should go.',
+  faces: 'Drag over the model to paint the faces you mean.', eraser: 'Click a mark or its number to remove that note.',
+};
+function setTool(t) {
+  S.tool = t;
+  ov.classList.toggle('draw', t !== 'orbit');
+  $$('#tools button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+  $('#textEntry').hidden = true;
+  updateHint();
+}
+function updateHint() {
+  let h = '';
+  if (S.asset && S.center === 'review') {
+    if (S.tool !== 'orbit') h = TIPS[S.tool] + '  Hold Shift to add to the selected note.  V returns to orbit.';
+    else {
+      const cam = view.getCam();
+      const away = liveNotes().filter((n) => n.shapes.length && !sameCam(n.cam, cam)).length;
+      if (away) h = `${away} mark${away > 1 ? 's are' : ' is'} drawn on another view. Click a note to jump back to it.`;
+    }
+  }
+  $('#vpHint').textContent = h;
+}
+
+function evPos(e) { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+function pickAt(x, y) { return view.pick((x / W) * 2 - 1, -(y / H) * 2 + 1); }
+function brush(x, y) {
+  const R = 9;
+  for (const [dx, dy] of [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R], [R * 0.7, R * 0.7], [-R * 0.7, R * 0.7], [R * 0.7, -R * 0.7], [-R * 0.7, -R * 0.7]]) {
+    const h = pickAt(x + dx, y + dy);
+    if (!h || drag.keys.has(h.key) || drag.tris.length > 9 * 8000) continue;
+    drag.keys.add(h.key);
+    drag.tris.push(...h.tri.map((v) => +v.toFixed(5)));
+    drag.objects.add(h.object);
+    if (!drag.first) drag.first = h;
+  }
+  updateHighlights();
+}
+ov.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !S.asset) return;
+  const [x, y] = evPos(e);
+  if (S.tool === 'text') {
+    const t = $('#textEntry');
+    t.hidden = false; t.value = '';
+    t.style.left = Math.min(x, W - 250) + 'px'; t.style.top = (y - 16) + 'px';
+    t.dataset.u = JSON.stringify(toU(x, y)); t.dataset.shift = e.shiftKey ? '1' : '';
+    setTimeout(() => t.focus(), 0);
+    return;
+  }
+  if (S.tool === 'eraser') return eraseAt(x, y);
+  ov.setPointerCapture(e.pointerId);
+  drag = { shift: e.shiftKey, x0: x, y0: y };
+  if (S.tool === 'faces') { drag.tris = []; drag.keys = new Set(); drag.objects = new Set(); brush(x, y); }
+  else drag.shape = { type: S.tool, pts: [toU(x, y)] };
+});
+ov.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const [x, y] = evPos(e);
+  if (drag.tris) return brush(x, y);
+  if (drag.shape.type === 'pen') drag.shape.pts.push(toU(x, y)); else drag.shape.pts[1] = toU(x, y);
+  drawOverlay();
+});
+ov.addEventListener('pointerup', (e) => {
+  if (!drag) return;
+  const d = drag, [x, y] = evPos(e);
+  drag = null;
+  if (d.tris) {
+    if (d.tris.length) addMark({ kind: 'faces', tris: d.tris, objects: [...d.objects], hit: d.first, shift: d.shift });
+    else updateHighlights();
+    return;
+  }
+  if (Math.hypot(x - d.x0, y - d.y0) < 6 && d.shape.pts.length < 6) return drawOverlay();
+  addMark({ kind: d.shape.type, shape: d.shape, shift: d.shift });
+});
+$('#textEntry').addEventListener('keydown', (e) => {
+  const t = e.target;
+  if (e.key === 'Escape') { t.hidden = true; return; }
+  if (e.key !== 'Enter') return;
+  const text = t.value.trim();
+  t.hidden = true;
+  if (text) addMark({ kind: 'text', shape: { type: 'text', pts: [JSON.parse(t.dataset.u)], text }, text, shift: !!t.dataset.shift });
+});
+function eraseAt(x, y) {
+  const cam = view.getCam();
+  for (const n of [...liveNotes()].reverse()) {
+    const bp = badgePos(n, W, H);
+    let hit = bp && Math.hypot(bp[0] - 9 - x, bp[1] - 9 - y) < 16;
+    if (!hit && sameCam(n.cam, cam)) for (const sh of n.shapes) {
+      const b = shapeBox(sh, W, H);
+      if (x > b[0] - 8 && x < b[2] + 8 && y > b[1] - 8 && y < b[3] + 8) hit = true;
+    }
+    if (hit) return removeNote(n.id);
+  }
+}
+
+function anchorFor(m) {
+  if (m.hit) return m.hit;
+  const sh = m.shape, P = sh.pts.map((u) => fromU(u, W, H));
+  let cands = [];
+  if (sh.type === 'arrow') cands = [P[1], P[0]];
+  else if (sh.type === 'pen') { const c = [P.reduce((a, p) => a + p[0], 0) / P.length, P.reduce((a, p) => a + p[1], 0) / P.length]; cands = [c, P[0], P[P.length >> 1]]; }
+  else if (sh.type === 'text') cands = [P[0]];
+  else { const c = [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2]; cands = [c, [c[0], P[0][1]], [c[0], P[1][1]], [P[0][0], c[1]], [P[1][0], c[1]]]; }
+  for (const c of cands) { const h = pickAt(c[0], c[1]); if (h) return h; }
+  return null;
+}
+function addMark(m) {
+  const cam = view.getCam();
+  cam.aspect = W / H;
+  let n = S.notes.find((x) => x.id === S.active);
+  if (!(m.shift && n && !n.resolved && sameCam(n.cam, cam))) {
+    n = { id: uid(), n: 0, kind: m.kind, shapes: [], tris: [], objects: [], text: m.text || '', cam, resolved: false, anchor: null, crop: '' };
+    S.notes.push(n);
+  }
+  if (m.shape) n.shapes.push(m.shape);
+  if (m.tris) { n.tris = n.tris.concat(m.tris); n.objects = [...new Set([...n.objects, ...m.objects])]; }
+  if (!n.anchor) { const h = anchorFor(m); if (h) n.anchor = { object: h.object, point: toBlender(h.point).map((v) => +v.toFixed(4)) }; }
+  renumber();
+  S.active = n.id;
+  updateHighlights(); drawOverlay();
+  n.crop = cropNote(n);
+  renderRight(); saveReviewSoon(); updateHint();
+  if (!m.text) setTimeout(() => { const t = $(`.note[data-id="${n.id}"] textarea`); if (t) t.focus(); }, 30);
+}
+function renumber() { S.notes.filter((n) => !n.resolved).forEach((n, i) => (n.n = i + 1)); }
+function removeNote(id) {
+  S.notes = S.notes.filter((n) => n.id !== id);
+  if (S.active === id) S.active = null;
+  renumber(); updateHighlights(); drawOverlay(); renderRight(); saveReviewSoon(); updateHint();
+}
+
+function composite({ marks = true, highlights = true, maxW = 1600 } = {}) {
+  view.showHighlights = highlights;
+  view.render();
+  const s = Math.min(1, maxW / gl.width);
+  const c = document.createElement('canvas');
+  c.width = Math.round(gl.width * s); c.height = Math.round(gl.height * s);
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(c.width / 2, c.height * 0.38, 0, c.width / 2, c.height * 0.38, c.width * 0.7);
+  g.addColorStop(0, '#3a3b40'); g.addColorStop(0.6, '#26272b'); g.addColorStop(1, '#1b1c1f');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(gl, 0, 0, c.width, c.height);
+  if (marks) paintMarks(ctx, c.width, c.height, c.height / H, view.getCam());
+  view.showHighlights = true;
+  view.render();
+  return c;
+}
+function cropNote(n) {
+  try {
+    const c = composite({ maxW: 1400 });
+    const b = noteBox(n, c.width, c.height);
+    if (!b) return '';
+    let w = Math.max((b[2] - b[0]) * 1.7, c.height * 0.22), h = Math.max((b[3] - b[1]) * 1.7, c.height * 0.22);
+    if (w / h > 92 / 70) h = w * 70 / 92; else w = h * 92 / 70;
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    const o = document.createElement('canvas');
+    o.width = 184; o.height = 140;
+    o.getContext('2d').drawImage(c, cx - w / 2, cy - h / 2, w, h, 0, 0, 184, 140);
+    return o.toDataURL('image/jpeg', 0.8);
+  } catch (e) { return ''; }
+}
+
+// ------------------------------------------------------------------ review persistence
+let saveTimer = null;
+function saveReviewSoon() {
+  if (!S.asset || !S.vid) return;
+  const aid = S.asset.id, vid = S.vid, data = { notes: S.notes, preserve: S.preserve, instruction: S.instruction };
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => api(`/api/assets/${aid}/versions/${vid}/review`, data).catch(() => {}), 500);
+}
+
+// ------------------------------------------------------------------ assets
+async function refreshAssets() {
+  S.assets = (await api('/api/assets')).assets;
+  if (S.asset) S.asset = S.assets.find((a) => a.id === S.asset.id) || null;
+  renderTree();
+}
+const fileUrl = (aid, vid, f, t) => `/files/${aid}/versions/${vid}/${f}?t=${t || 0}`;
+function renderTree() {
+  const q = S.search.toLowerCase();
+  const list = S.assets.filter((a) => !q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q));
+  const folders = {};
+  for (const a of list) (folders[a.folder || ''] ||= []).push(a);
+  let h = '';
+  for (const f of Object.keys(folders).sort()) {
+    const closed = S.closed[f] && !q;
+    if (f) h += `<div class="folder" data-folder="${esc(f)}">${ic(closed ? 'chevr' : 'chev')}${ic('folder')}<span>${esc(f)}</span></div>`;
+    if (closed) continue;
+    for (const a of folders[f]) {
+      const v = a.versions[a.versions.length - 1];
+      const img = v ? `<img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt="">` : `<span class="ph"></span>`;
+      h += `<div class="arow ${S.asset && S.asset.id === a.id ? 'sel' : ''}" data-id="${a.id}" style="${f ? '' : 'padding-left:8px'}">${img}
+        <span class="nm">${esc(a.name)}${v ? '' : ' <span class="dim">(building)</span>'}</span>
+        <button class="iconbtn more" data-more="${a.id}" title="Rename, move or delete">${ic('more', 'style="stroke-width:3"')}</button></div>`;
+    }
+  }
+  $('#tree').innerHTML = h || `<div class="empty">${S.assets.length ? 'No assets match.' : 'No assets yet.<br>Import a model, or start one from a sketch.'}</div>`;
+}
+$('#tree').addEventListener('click', (e) => {
+  const more = e.target.closest('[data-more]');
+  if (more) return assetDialog(more.dataset.more);
+  const f = e.target.closest('.folder');
+  if (f) { S.closed[f.dataset.folder] = !S.closed[f.dataset.folder]; localStorage.setItem('beshy.closed', JSON.stringify(S.closed)); return renderTree(); }
+  const r = e.target.closest('.arow');
+  if (r) selectAsset(r.dataset.id).catch(fail);
+});
+$('#assetSearch').addEventListener('input', (e) => { S.search = e.target.value; renderTree(); });
+
+async function selectAsset(id, vid) {
+  const a = S.assets.find((x) => x.id === id);
+  if (!a) return;
+  const changed = !S.asset || S.asset.id !== id;
+  S.asset = a;
+  if (changed) { S.preserve = []; S.cmpVid = null; }
+  localStorage.setItem('beshy.asset', id);
+  setCenter('review');
+  renderTree(); renderCrumb(); renderRefs();
+  const v = a.versions.find((x) => x.id === vid) || a.versions[a.versions.length - 1];
+  if (!v) { S.vid = null; S.notes = []; view.clear(); view2.clear(); renderVersions(); renderRight(); renderEmpty(); drawOverlay(); return; }
+  await selectVersion(v.id, changed);
+}
+async function selectVersion(vid, frame = false) {
+  const a = S.asset, v = a.versions.find((x) => x.id === vid);
+  if (!v) return;
+  S.vid = vid; S.active = null;
+  renderVersions(); renderEmpty();
+  const rv = await api(`/api/assets/${a.id}/versions/${vid}/review`).catch(() => ({}));
+  if (S.asset !== a || S.vid !== vid) return;
+  S.notes = rv.notes || [];
+  if (rv.preserve) S.preserve = rv.preserve;
+  S.instruction = rv.instruction || '';
+  renumber();
+  renderRight();
+  const ok = await view.load(fileUrl(a.id, vid, 'model.glb', v.t));
+  if (!ok) return;
+  if (frame) view.frame('persp');
+  updateHighlights(); drawOverlay(); updateHint(); renderInfo();
+  await syncCompare();
+}
+function renderInfo() {
+  const v = S.asset && S.asset.versions.find((x) => x.id === S.vid);
+  const st = v && v.stats;
+  $('#vpInfo').innerHTML = st ? `${esc(S.vid)} &nbsp;·&nbsp; ${Number(st.triangles || 0).toLocaleString()} tris<br>${(st.size || []).map((n) => (+n).toFixed(2)).join(' × ')} m` : '';
+}
+function renderCrumb() {
+  const a = S.asset;
+  $('#crumb').innerHTML = a ? `${ic('folder')}${a.folder ? `<span>${esc(a.folder)}</span><span>/</span>` : ''}<b>${esc(a.name)}</b>` : '';
+  $('#btnOpenBlender').disabled = !(a && S.vid);
+}
+function renderEmpty() {
+  const e = $('#vpEmpty');
+  if (!S.asset) e.innerHTML = `<h2>Welcome to Beshy</h2><div>Import a model to review it, or start a new one from a sketch.</div>
+    <div class="row"><button class="btn primary" id="e1">${ic('up')} Import a model</button><button class="btn" id="e2">${ic('pencil')} New from sketch</button></div>`;
+  else if (!S.asset.versions.length) e.innerHTML = `<div class="spin"></div><div>${esc(S.asset.name)} is being built...</div>`;
+  else e.innerHTML = '';
+  $('#e1') && ($('#e1').onclick = importDialog);
+  $('#e2') && ($('#e2').onclick = () => setCenter('sketch'));
+  $('#tools').style.display = S.asset && S.asset.versions.length ? '' : 'none';
+}
+
+// ------------------------------------------------------------------ versions / compare
+function activeJobFor(aid) { return S.job && S.job.asset === aid && !S.job.final ? S.job : null; }
+function renderVersions() {
+  const a = S.asset;
+  let h = '';
+  if (a) {
+    for (const v of a.versions) {
+      const tip = [v.id, v.title, v.model ? `${v.model} (${v.effort})` : ''].filter(Boolean).join(' - ');
+      h += `<div class="ver ${v.id === S.vid ? 'sel' : ''} ${S.compare && v.id === S.cmpVid && v.id !== S.vid ? 'cmp' : ''}" data-v="${v.id}" title="${esc(tip)}">
+        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}</span></div>`;
+    }
+    const j = activeJobFor(a.id);
+    if (j) h += `<div class="ver pending"><div class="spin"></div><span>${esc(j.version)}</span></div>`;
+  }
+  $('#versions').innerHTML = h || '<span class="dim">Versions of the selected asset appear here.</span>';
+  const others = a ? a.versions.filter((v) => v.id !== S.vid) : [];
+  if (!others.find((v) => v.id === S.cmpVid)) S.cmpVid = others.length ? others[others.length - 1].id : null;
+  if (a && S.vid && !S.cmpVidPinned) {
+    const i = a.versions.findIndex((v) => v.id === S.vid);
+    if (i > 0) S.cmpVid = a.versions[i - 1].id;
+  }
+  $('#cmpSelect').innerHTML = others.map((v) => `<option ${v.id === S.cmpVid ? 'selected' : ''}>${v.id}</option>`).join('');
+  $('#cmpSelect').disabled = $('#cmpToggle').disabled = !others.length;
+  const el = $('#versions .ver.sel');
+  if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  renderCrumb();
+}
+$('#versions').addEventListener('click', (e) => {
+  const v = e.target.closest('[data-v]');
+  if (v && v.dataset.v !== S.vid) selectVersion(v.dataset.v).catch(fail);
+});
+async function syncCompare() {
+  const a = S.asset, on = S.compare && a && S.cmpVid && S.cmpVid !== S.vid;
+  gl2.style.display = on ? 'block' : 'none';
+  gl2.style.opacity = $('#cmpSlider').value / 100;
+  if (!on) return;
+  const v = a.versions.find((x) => x.id === S.cmpVid);
+  view2.mode = view.mode;
+  view2.showGrid = false;
+  await view2.load(fileUrl(a.id, v.id, 'model.glb', v.t));
+  view2.render();
+}
+$('#cmpToggle').addEventListener('change', (e) => { S.compare = e.target.checked; renderVersions(); syncCompare().catch(fail); });
+$('#cmpSelect').addEventListener('change', (e) => { S.cmpVid = e.target.value; S.cmpVidPinned = true; renderVersions(); syncCompare().catch(fail); });
+$('#cmpSlider').addEventListener('input', (e) => { gl2.style.opacity = e.target.value / 100; $('#cmpPct').textContent = e.target.value + '%'; });
+
+// ------------------------------------------------------------------ references
+function renderRefs() {
+  const a = S.asset, el = $('#refs');
+  $('#btnAddRef').disabled = !a;
+  if (!a) { el.innerHTML = ''; return; }
+  el.classList.toggle('one', a.refs.length === 1);
+  el.innerHTML = a.refs.map((f) => `<div class="ref" data-f="${esc(f)}"><img src="/files/${a.id}/refs/${esc(f)}" alt=""><button title="Remove">${ic('x')}</button></div>`).join('')
+    || '<div class="refdrop">Drop, paste or add concept art.<br>The AI uses it as the target look.</div>';
+}
+$('#refs').addEventListener('click', (e) => {
+  const r = e.target.closest('.ref');
+  if (!r) return;
+  if (e.target.closest('button')) return api(`/api/assets/${S.asset.id}/refs/delete`, { name: r.dataset.f }).then(afterRef).catch(fail);
+  modal(`<div class="lightbox"><img src="${r.querySelector('img').src}"></div>`, { bare: true });
+});
+function afterRef(j) { const i = S.assets.findIndex((a) => a.id === j.asset.id); if (i >= 0) S.assets[i] = j.asset; if (S.asset && S.asset.id === j.asset.id) S.asset = j.asset; renderRefs(); }
+const readFile = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+async function addRefFiles(files) {
+  if (!S.asset) return;
+  for (const f of files) if (f.type.startsWith('image/')) afterRef(await api(`/api/assets/${S.asset.id}/refs`, { image: await readFile(f) }));
+}
+$('#btnAddRef').onclick = () => $('#refFile').click();
+$('#refFile').addEventListener('change', (e) => { addRefFiles([...e.target.files]).catch(fail); e.target.value = ''; });
+$('#refPanel').addEventListener('dragover', (e) => e.preventDefault());
+$('#refPanel').addEventListener('drop', (e) => { e.preventDefault(); addRefFiles([...e.dataTransfer.files]).catch(fail); });
+document.addEventListener('paste', (e) => {
+  if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  const fs = [...(e.clipboardData?.files || [])];
+  if (!fs.length) return;
+  if (S.center === 'sketch') readFile(fs[0]).then(sketchLoad); else addRefFiles(fs).catch(fail);
+});
+
+// ------------------------------------------------------------------ AI settings helpers
+const prov = (id) => S.state.providers.find((p) => p.id === id);
+const ready = (p) => p && p.installed && p.loggedIn;
+function resolveTask(task, s = S.state.settings) {
+  const t = s.tasks[task] || {};
+  const pid = t.provider || s.defaultProvider, p = prov(pid);
+  if (!p) return null;
+  const own = s.providers[pid] || {};
+  const model = t.model || own.model || p.defaultModel;
+  let effort = t.effort || own.effort || p.defaultEffort;
+  const allowed = p.effortsByModel[model] || p.efforts;
+  if (!allowed.includes(effort)) effort = allowed.includes('high') ? 'high' : allowed[allowed.length - 1];
+  return { p, model, effort, label: (p.models.find((m) => m.id === model) || {}).label || model };
+}
+function usingLine(task) {
+  const r = resolveTask(task);
+  if (!r) return `<a data-act="settings">Choose an AI subscription</a>`;
+  return `${esc(r.p.name)} · ${esc(r.label.replace(/^Claude /, '').replace(/ \(.*\)$/, ''))} · ${esc(r.effort)} effort &nbsp;<a data-act="settings">change</a>`;
+}
+function renderChips() {
+  const b = S.state.blender;
+  $('#blenderChip').innerHTML = `<span class="dot ${b.ok ? '' : 'bad'}"></span>${b.ok ? 'Blender ' + esc(b.version.replace(/ LTS.*/, '')) + ' connected' : 'Blender not found'}`;
+  const r = resolveTask('revise');
+  $('#aiChip').innerHTML = `${ic('spark')}${r ? esc(r.p.name) + ' · ' + esc(r.label.replace(/^Claude /, '').replace(/ \(.*\)$/, '')) : 'Choose AI'}`;
+}
+
+// ------------------------------------------------------------------ right panel
+function renderRight() {
+  if (S.center === 'sketch') return renderSketchPanel();
+  const a = S.asset, live = liveNotes(), v = a && a.versions.find((x) => x.id === S.vid);
+  let h = `<div class="panel" style="flex:none"><div class="rhead">${ic('chat')} Review<div class="grow"></div><span class="dim" style="font-size:13px;font-weight:400">${a && S.vid ? `${live.length} note${live.length === 1 ? '' : 's'} on ${S.vid}` : ''}</span></div></div>`;
+  h += `<div id="jobCard"></div>`;
+  if (!a || !S.vid) { $('#right').innerHTML = h + (a ? '' : `<div class="card dim">Select an asset to review it.</div>`); return renderJob(); }
+  if (v && v.kind !== 'import' && v.summary) h += `<div class="card"><div class="lbl">${ic('spark')} What changed in ${v.id}</div><div class="summary">${esc(v.summary.replace(/^#+ .*\n+/, '').replace(/\*\*|`/g, ''))}</div></div>`;
+  for (const n of S.notes) {
+    h += `<div class="card note ${n.id === S.active ? 'active' : ''} ${n.resolved ? 'resolved' : ''}" data-id="${n.id}">
+      <div class="badge">${n.resolved ? '✓' : n.n}</div>
+      <textarea placeholder="What should change here?" spellcheck="false">${esc(n.text)}</textarea>
+      ${n.crop ? `<img class="crop" src="${n.crop}" alt="">` : '<span class="crop"></span>'}
+      <div class="meta">${n.anchor ? `<span title="Object under the mark">${esc(n.anchor.object)}</span>` : ''}
+        <button data-act="resolve">${n.resolved ? 'Reopen' : 'Resolve'}</button><button data-act="del">Delete</button></div></div>`;
+  }
+  if (!S.notes.length) h += `<div class="card dim">Pick a drawing tool on the left edge of the viewport and mark what is wrong. Each mark becomes a numbered note you can describe here.</div>`;
+  h += `<div class="card"><div class="lbl">${ic('shield')} Preserve</div>
+    <div class="chips">${S.preserve.map((p, i) => `<span class="pchip">${esc(p)}<button data-pdel="${i}">×</button></span>`).join('')}</div>
+    <input class="in" id="preserveIn" placeholder="e.g. Silhouette, glove shape (Enter to add)" spellcheck="false"></div>`;
+  h += `<div class="card"><div class="lbl">${ic('pencil')} Revision instruction</div>
+    <textarea class="ta" id="instr" placeholder="Anything the marks don't say. Optional." spellcheck="false">${esc(S.instruction)}</textarea>
+    <button class="btn primary big" id="btnSend" style="margin-top:10px" ${activeJobFor(a.id) ? 'disabled' : ''}>${ic('spark')} Generate revision</button>
+    <div class="using">${usingLine('revise')}</div></div>`;
+  $('#right').innerHTML = h;
+  renderJob();
+}
+$('#right').addEventListener('input', (e) => {
+  const card = e.target.closest('.note');
+  if (card) { const n = S.notes.find((x) => x.id === card.dataset.id); if (n) { n.text = e.target.value; saveReviewSoon(); } }
+  if (e.target.id === 'instr') { S.instruction = e.target.value; saveReviewSoon(); }
+  if (e.target.dataset.sk) { SK[e.target.dataset.sk] = e.target.value; if (e.target.dataset.sk === 'style') localStorage.setItem('beshy.style', e.target.value); }
+});
+$('#right').addEventListener('keydown', (e) => {
+  if (e.target.id === 'preserveIn' && e.key === 'Enter' && e.target.value.trim()) {
+    S.preserve.push(e.target.value.trim()); saveReviewSoon(); renderRight(); $('#preserveIn').focus();
+  }
+});
+$('#right').addEventListener('click', (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'settings') return settingsDialog(false);
+  if (act === 'cancel') return api(`/api/jobs/${S.job.id}/cancel`, {}).catch(fail);
+  if (act === 'dismiss') { S.job = null; renderRight(); return; }
+  if (e.target.dataset.pdel !== undefined) { S.preserve.splice(+e.target.dataset.pdel, 1); saveReviewSoon(); return renderRight(); }
+  if (e.target.closest('#btnSend')) return sendRevision().catch(fail);
+  if (e.target.closest('#btnBuild')) return sendSketch().catch(fail);
+  const card = e.target.closest('.note');
+  if (!card) return;
+  const n = S.notes.find((x) => x.id === card.dataset.id);
+  if (!n) return;
+  if (act === 'del') return removeNote(n.id);
+  if (act === 'resolve') { n.resolved = !n.resolved; renumber(); updateHighlights(); drawOverlay(); saveReviewSoon(); return renderRight(); }
+  if (S.active !== n.id || !sameCam(n.cam, view.getCam())) {
+    S.active = n.id;
+    $$('.note').forEach((c) => c.classList.toggle('active', c.dataset.id === n.id));
+    if (!sameCam(n.cam, view.getCam())) view.setCam(n.cam);
+    drawOverlay();
+  }
+});
+
+function renderJob() {
+  const el = $('#jobCard'), j = S.job;
+  if (!el) return;
+  if (!j) { el.innerHTML = ''; $('#vpBusy').hidden = true; return; }
+  const busy = !j.final;
+  const mins = `${Math.floor(j.elapsed / 60)}:${String(j.elapsed % 60).padStart(2, '0')}`;
+  const keep = el.querySelector('.joblog'), atEnd = !keep || keep.scrollTop + keep.clientHeight >= keep.scrollHeight - 30;
+  el.innerHTML = `<div class="card" style="border-color:${j.status === 'error' ? 'var(--red)' : 'var(--acc)'}">
+    <div class="jobhead">${busy ? '<div class="spin"></div>' : ''}<b>${esc(j.title)}</b><div class="grow"></div><span class="dim">${mins}</span>
+      ${busy ? '<button class="btn small" data-act="cancel">Cancel</button>' : '<button class="btn small" data-act="dismiss">Dismiss</button>'}</div>
+    <div class="dim" style="margin-top:4px">${esc(j.phase)}${j.model ? ` · ${esc(j.model)} · ${esc(j.effort)}` : ''}</div>
+    <div class="joblog">${j.log.map((l) => `<div class="${l.k}">${esc(l.m)}</div>`).join('') || '<div class="dim">Starting...</div>'}</div></div>`;
+  const lg = el.querySelector('.joblog');
+  if (atEnd) lg.scrollTop = lg.scrollHeight; else if (keep) lg.scrollTop = keep.scrollTop;
+  const vb = $('#vpBusy');
+  vb.hidden = !(busy && S.asset && j.asset === S.asset.id);
+  vb.innerHTML = `<div class="spin"></div><span>${esc(j.phase)} · ${esc(j.version)} · ${mins}</span>`;
+}
+async function watchJob(first) {
+  S.job = { ...first, log: first.log || [], final: false };
+  renderRight(); renderVersions();
+  const id = first.id;
+  while (S.job && S.job.id === id) {
+    await new Promise((r) => setTimeout(r, 1500));
+    let j;
+    try { j = await api(`/api/jobs/${id}?since=${S.job.log.length}`); } catch (e) { continue; }
+    if (!S.job || S.job.id !== id) return;
+    Object.assign(S.job, { ...j, log: S.job.log.concat(j.log) });
+    if (['done', 'error', 'cancelled'].includes(j.status)) {
+      S.job.final = true;
+      await refreshAssets();
+      if (j.status === 'done') {
+        toast(`${j.version} is ready.`);
+        const mine = S.asset && S.asset.id === j.asset;
+        S.job = null;
+        if (mine || j.kind === 'sketch') await selectAsset(j.asset, j.version);
+        else renderRight();
+      } else {
+        if (j.status === 'error') toast(j.error || 'The revision failed.', true);
+        if (S.asset) { renderVersions(); renderEmpty(); } else { renderEmpty(); }
+        renderRight();
+      }
+      return;
+    }
+    renderJob();
+  }
+}
+
+async function sendRevision() {
+  const a = S.asset, notes = liveNotes();
+  if (!a || !S.vid) return;
+  if (!notes.length && !S.instruction.trim()) return toast('Mark something on the model or write an instruction first.', true);
+  if (!resolveTask('revise')) return settingsDialog(false);
+  const saved = view.getCam(), groups = [];
+  for (const n of notes) {
+    let g = groups.find((x) => sameCam(x.cam, n.cam));
+    if (!g) groups.push((g = { cam: n.cam, notes: [] }));
+    g.notes.push(n);
+  }
+  if (!groups.length) groups.push({ cam: { ...saved, aspect: W / H }, notes: [] });
+  const prevMode = view.mode, prevActive = S.active;
+  S.active = null;
+  view.setMode('lit');
+  const shots = [];
+  for (const g of groups) {
+    view.setCam(g.cam);
+    shots.push({
+      clean: composite({ marks: false, highlights: false }).toDataURL('image/png'),
+      annotated: composite({ marks: true }).toDataURL('image/png'),
+      camera: { location: toBlender(g.cam.pos), target: toBlender(g.cam.target), fov: g.cam.fov, aspect: W / H },
+    });
+  }
+  view.setMode(prevMode); view.setCam(saved); S.active = prevActive; drawOverlay();
+  const payload = {
+    base: S.vid, shots, instruction: S.instruction, preserve: S.preserve,
+    notes: notes.map((n) => {
+      const o = { n: n.n, kind: n.kind, text: n.text, shot: groups.findIndex((g) => g.notes.includes(n)) + 1, anchor: n.anchor };
+      if (n.tris.length) {
+        const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+        for (let i = 0; i < n.tris.length; i += 3) { const b = toBlender(n.tris.slice(i, i + 3)); for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b[k]); mx[k] = Math.max(mx[k], b[k]); } }
+        o.faces = { count: n.tris.length / 9, objects: n.objects, min: mn, max: mx };
+      }
+      return o;
+    }),
+  };
+  const j = await api(`/api/assets/${a.id}/revise`, payload);
+  toast(`Sent to ${j.job.provider || 'the AI'}. This usually takes several minutes.`);
+  watchJob(j.job);
+}
+
+// ------------------------------------------------------------------ sketch to model
+const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.getItem('beshy.style') || '' };
+const sk = $('#sketchCanvas'), skx = sk.getContext('2d');
+let skTool = 'pencil', skDirty = false, skDown = null;
+function sketchClear() { skx.fillStyle = '#f4ecdc'; skx.fillRect(0, 0, sk.width, sk.height); skDirty = false; }
+function sketchLoad(dataUrl) {
+  const im = new Image();
+  im.onload = () => {
+    sketchClear();
+    const s = Math.min(sk.width / im.width, sk.height / im.height);
+    skx.drawImage(im, (sk.width - im.width * s) / 2, (sk.height - im.height * s) / 2, im.width * s, im.height * s);
+    skDirty = true;
+  };
+  im.src = dataUrl;
+}
+const skPos = (e) => { const r = sk.getBoundingClientRect(); return [(e.clientX - r.left) * sk.width / r.width, (e.clientY - r.top) * sk.height / r.height]; };
+sk.addEventListener('pointerdown', (e) => { sk.setPointerCapture(e.pointerId); skDown = skPos(e); });
+sk.addEventListener('pointermove', (e) => {
+  if (!skDown) return;
+  const p = skPos(e);
+  skx.lineCap = 'round'; skx.lineJoin = 'round';
+  skx.strokeStyle = skTool === 'pencil' ? '#2a2724' : skTool === 'red' ? '#e2452f' : '#f4ecdc';
+  skx.lineWidth = skTool === 'eraser' ? 34 : 3.5;
+  skx.beginPath(); skx.moveTo(skDown[0], skDown[1]); skx.lineTo(p[0], p[1]); skx.stroke();
+  skDown = p; skDirty = true;
+});
+sk.addEventListener('pointerup', () => { skDown = null; });
+function renderSketchSeg() {
+  $('#sketchSeg').innerHTML = [['pencil', 'pencil', 'Pencil'], ['red', 'pen', 'Red callout'], ['eraser', 'eraser', 'Eraser']]
+    .map(([id, i, l]) => `<button data-sk="${id}" class="${skTool === id ? 'on' : ''}">${ic(i)} ${l}</button>`).join('');
+}
+$('#sketchSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-sk]'); if (b) { skTool = b.dataset.sk; renderSketchSeg(); } });
+$('#btnSketchClear').onclick = sketchClear;
+$('#btnSketchLoad').onclick = () => $('#sketchFile').click();
+$('#sketchFile').addEventListener('change', async (e) => { if (e.target.files[0]) sketchLoad(await readFile(e.target.files[0])); e.target.value = ''; });
+$('#btnSketchClose').onclick = () => setCenter('review');
+$('.sketchvp').addEventListener('dragover', (e) => e.preventDefault());
+$('.sketchvp').addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) sketchLoad(await readFile(f)); });
+
+function renderSketchPanel() {
+  const folders = [...new Set(S.assets.map((a) => a.folder).filter(Boolean))];
+  const busy = S.job && !S.job.final;
+  $('#right').innerHTML = `<div class="panel" style="flex:none"><div class="rhead">${ic('spark')} Sketch to model</div></div>
+    <div id="jobCard"></div>
+    <div class="card"><div class="dim" style="margin-bottom:10px">Draw the thing (or load a sketch), describe it, and the AI builds a first version in Blender. Then review it like any other model.</div>
+      <label class="field"><span>Name</span><input data-sk="name" value="${esc(SK.name)}" placeholder="Rescue radio" spellcheck="false"></label>
+      <label class="field"><span>Folder (optional)</span><input data-sk="folder" value="${esc(SK.folder)}" list="folders" placeholder="Gear" spellcheck="false"><datalist id="folders">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
+      <label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
+      <label class="field"><span>What is it?</span><textarea data-sk="prompt" rows="4" placeholder="A chunky handheld rescue radio with an orange push-to-talk button and a rubber bumper." spellcheck="false">${esc(SK.prompt)}</textarea></label>
+      <label class="field"><span>Art style (remembered)</span><textarea data-sk="style" rows="3" placeholder="Stylised, chunky, bevelled forms; matte painted plastic..." spellcheck="false">${esc(SK.style)}</textarea></label>
+      <button class="btn primary big" id="btnBuild" ${busy ? 'disabled' : ''}>${ic('spark')} Build model</button>
+      <div class="using">${usingLine('sketch')}</div></div>`;
+  renderJob();
+}
+async function sendSketch() {
+  if (!SK.prompt.trim() && !skDirty) return toast('Draw a sketch or describe what to build first.', true);
+  if (!resolveTask('sketch')) return settingsDialog(false);
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, sketch: skDirty ? sk.toDataURL('image/png') : null });
+  toast('Building. This usually takes several minutes.');
+  await refreshAssets();
+  watchJob(j.job);
+}
+function setCenter(c) {
+  S.center = c;
+  $('#reviewPane').hidden = c !== 'review';
+  $('#sketchPane').hidden = c !== 'sketch';
+  if (c === 'sketch') { renderSketchSeg(); if (!skDirty) sketchClear(); }
+  renderRight();
+}
+
+// ------------------------------------------------------------------ modals
+function modal(html, { bare = false, sticky = false } = {}) {
+  const m = $('#modal');
+  m.innerHTML = bare ? html : `<div class="dialog ${html.includes('data-narrow') ? 'narrow' : ''}">${html}</div>`;
+  m.hidden = false;
+  m.onclick = (e) => { if (e.target === m && !sticky) closeModal(); else if (bare && !sticky) closeModal(); };
+  return m;
+}
+function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
+
+function settingsDialog(onboarding) {
+  const d = clone(S.state.settings);
+  let scanning = false;
+  const draw = () => {
+    const st = S.state, b = st.blender;
+    const opts = (list, val, first) => (first ? `<option value="">${esc(first)}</option>` : '') + list.map((o) => `<option value="${esc(o.id)}" ${o.id === val ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+    const modelList = (p, val) => { const l = p.models.slice(); if (val && !l.find((m) => m.id === val)) l.push({ id: val, label: val }); l.push({ id: '__custom', label: 'Other model id...' }); return l; };
+    const effList = (p, model) => (p.effortsByModel[model] || p.efforts).map((e) => ({ id: e, label: e }));
+    let h = `<div class="dhead">${onboarding ? '<span class="logo"></span> Welcome to Beshy' : ic('gear') + ' Settings'}</div>
+      <div class="dsub">${onboarding ? 'Beshy looked for Blender and for AI subscriptions on this PC. Pick the one to use by default. You can change everything here later.' : 'Blender, AI subscriptions, and which model handles each task.'}</div>
+      <div class="dbody">
+      <div class="sect">Blender <small>${b.ok ? `<span class="ok">Found</span> · ${esc(b.version)}` : '<span class="bad">Not found. Install Blender or paste the path to blender.exe.</span>'}</small></div>
+      <div class="field"><input id="sBlender" value="${esc(d.blender || b.path || '')}" placeholder="C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe" spellcheck="false"></div>
+      <div class="sect">AI subscriptions <small>Beshy uses the apps you are already signed in to. No API keys.</small><div class="grow"></div>
+        <button class="btn small" id="sScan" ${scanning ? 'disabled' : ''}>${scanning ? 'Scanning...' : 'Scan again'}</button></div>`;
+    for (const p of st.providers) {
+      const ok = ready(p), own = d.providers[p.id] || {};
+      const model = own.model || p.defaultModel;
+      const status = ok ? `<span class="ok">Ready</span> · ${esc(p.account || 'signed in')} · ${esc(p.version)}` : p.installed ? `<span class="bad">Installed, but not signed in</span> · ${esc(p.version)}` : `<span class="bad">Not found on this PC</span>`;
+      h += `<div class="prov ${d.defaultProvider === p.id ? 'def' : ''} ${ok ? '' : 'off'}">
+        <input type="radio" name="defp" value="${p.id}" ${d.defaultProvider === p.id ? 'checked' : ''} ${ok ? '' : 'disabled'} title="Use as default">
+        <div><div class="pn">${esc(p.name)} <small class="dim" style="font-weight:400">via ${esc(p.via)}</small>${d.defaultProvider === p.id ? ' <small style="color:var(--acc2);font-weight:400">· default</small>' : ''}</div><div class="ps">${status}</div></div>
+        ${ok ? `<select data-pm="${p.id}" title="Default model for this subscription">${opts(modelList(p, model), model)}</select>
+        <select data-pe="${p.id}" title="Default effort">${opts(effList(p, model), own.effort || p.defaultEffort)}</select>` : '<span></span><span></span>'}
+        ${ok ? '' : `<div class="hint">${esc(p.installed ? p.loginHint : p.installHint)}</div>`}</div>`;
+    }
+    if (!st.providers.some(ready)) h += `<div class="bad" style="margin:6px 0">No signed-in subscription was found. Follow a hint above, then press Scan again.</div>`;
+    else if (!d.defaultProvider) h += `<div style="margin:6px 0;color:var(--acc2)">Select the subscription Beshy should use by default.</div>`;
+    h += `<div class="sect">Tasks <small>Override the subscription, model or effort per kind of job.</small></div><div class="tasks">
+      <span class="th">Task</span><span class="th">Subscription</span><span class="th">Model</span><span class="th">Effort</span>`;
+    const defName = (prov(d.defaultProvider) || {}).name;
+    for (const [t, label] of Object.entries(st.tasks)) {
+      const tv = d.tasks[t], p = prov(tv.provider || d.defaultProvider);
+      const model = p ? (tv.model || (d.providers[p.id] || {}).model || p.defaultModel) : '';
+      h += `<span>${esc(label)}</span>
+        <select data-tp="${t}">${opts(st.providers.filter(ready).map((x) => ({ id: x.id, label: x.name })), tv.provider, 'Default' + (defName ? ` (${defName})` : ''))}</select>
+        <select data-tm="${t}" ${p ? '' : 'disabled'}>${p ? opts(modelList(p, tv.model), tv.model, "Subscription's default") : ''}</select>
+        <select data-te="${t}" ${p ? '' : 'disabled'}>${p ? opts(effList(p, model), tv.effort, 'Default') : ''}</select>`;
+    }
+    const can = b.ok && ready(prov(d.defaultProvider));
+    h += `</div></div><div class="dfoot"><span class="dim">Agents run with full access to the version folder they are editing.</span><div class="grow"></div>
+      ${onboarding ? '' : '<button class="btn" id="sCancel">Cancel</button>'}
+      <button class="btn primary" id="sSave" ${can ? '' : 'disabled'}>${onboarding ? 'Start using Beshy' : 'Save'}</button></div>`;
+    const m = modal(h, { sticky: true });
+    const pickModel = (el, set) => { let v = el.value; if (v === '__custom') v = (prompt('Model id to pass to the CLI:') || '').trim(); set(v); draw(); };
+    $$('input[name=defp]', m).forEach((r) => (r.onchange = () => { d.defaultProvider = r.value; draw(); }));
+    $$('[data-pm]', m).forEach((s) => (s.onchange = () => pickModel(s, (v) => { (d.providers[s.dataset.pm] ||= {}).model = v || prov(s.dataset.pm).defaultModel; })));
+    $$('[data-pe]', m).forEach((s) => (s.onchange = () => { (d.providers[s.dataset.pe] ||= {}).effort = s.value; }));
+    $$('[data-tp]', m).forEach((s) => (s.onchange = () => { d.tasks[s.dataset.tp] = { provider: s.value, model: '', effort: '' }; draw(); }));
+    $$('[data-tm]', m).forEach((s) => (s.onchange = () => pickModel(s, (v) => { d.tasks[s.dataset.tm].model = v; })));
+    $$('[data-te]', m).forEach((s) => (s.onchange = () => { d.tasks[s.dataset.te].effort = s.value; }));
+    $('#sBlender', m).onchange = (e) => { d.blender = e.target.value.trim(); };
+    $('#sScan', m).onclick = async () => {
+      scanning = true; draw();
+      try { if (d.blender) await api('/api/settings', { blender: d.blender }); S.state = await api('/api/detect', {}); } catch (e) { fail(e); }
+      scanning = false;
+      if (!ready(prov(d.defaultProvider))) d.defaultProvider = '';
+      draw(); renderChips();
+    };
+    if ($('#sCancel', m)) $('#sCancel', m).onclick = closeModal;
+    $('#sSave', m).onclick = async () => {
+      try {
+        S.state = await api('/api/settings', { ...d, onboarded: true });
+        closeModal(); renderChips(); renderRight();
+        if (onboarding) toast('You are set. Import a model or start from a sketch.');
+      } catch (e) { fail(e); }
+    };
+  };
+  draw();
+}
+
+async function importDialog() {
+  let cur = null, sel = null, busy = false;
+  const go = async (p) => { try { cur = await api('/api/browse?path=' + encodeURIComponent(p)); sel = null; draw(); } catch (e) { fail(e); } };
+  const folders = [...new Set(S.assets.map((a) => a.folder).filter(Boolean))];
+  const draw = () => {
+    const kb = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' KB');
+    const m = modal(`<div class="dhead" data-narrow>${ic('up')} Import a model</div><div class="dsub">.blend, .glb, .gltf, .fbx, .obj, .stl or .ply. Beshy works on its own copy; your file is never modified.</div>
+      <div class="dbody"><div class="row" style="margin-bottom:8px"><button class="btn small" id="bUp" ${cur.parent === null ? 'disabled' : ''}>${ic('up')}</button>
+        <input class="in" id="bPath" value="${esc(cur.path)}" placeholder="This PC" spellcheck="false"></div>
+      <div class="browser">${cur.dirs.map((d) => `<div class="brow" data-dir="${esc(d.path)}">${ic('folder')}${esc(d.name)}</div>`).join('')}
+        ${cur.files.map((f) => `<div class="brow ${sel && sel.path === f.path ? 'sel' : ''}" data-file="${esc(f.path)}">${ic('file')}${esc(f.name)}<span class="sz">${kb(f.size)}</span></div>`).join('')}
+        ${!cur.dirs.length && !cur.files.length ? '<div class="empty">No folders or model files here.</div>' : ''}</div>
+      <div class="row" style="margin-top:10px"><label class="field grow"><span>Name</span><input id="bName" value="${esc(sel ? sel.name : '')}" spellcheck="false"></label>
+        <label class="field grow"><span>Folder (optional)</span><input id="bFolder" list="bf" value="${esc(sel ? sel.folder : '')}" spellcheck="false"><datalist id="bf">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label></div></div>
+      <div class="dfoot">${busy ? '<div class="spin"></div><span class="dim">Blender is converting the model...</span>' : ''}<div class="grow"></div>
+        <button class="btn" id="bCancel">Cancel</button><button class="btn primary" id="bGo" ${sel && !busy ? '' : 'disabled'}>Import</button></div>`, { sticky: true });
+    $('#bUp', m).onclick = () => go(cur.parent);
+    $('#bPath', m).onkeydown = (e) => { if (e.key === 'Enter') go(e.target.value.trim()); };
+    $('#bCancel', m).onclick = closeModal;
+    $('.browser', m).onclick = (e) => {
+      const d = e.target.closest('[data-dir]'), f = e.target.closest('[data-file]');
+      if (d) return go(d.dataset.dir);
+      if (f) { const p = f.dataset.file, base = p.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''); sel = { path: p, name: base, folder: sel ? $('#bFolder', m).value : '' }; draw(); }
+    };
+    $('#bGo', m).onclick = async () => {
+      sel.name = $('#bName', m).value.trim() || sel.name; sel.folder = $('#bFolder', m).value.trim();
+      busy = true; draw();
+      try {
+        const j = await api('/api/assets/import', { path: sel.path, name: sel.name, folder: sel.folder });
+        closeModal(); await refreshAssets(); await selectAsset(j.asset.id);
+      } catch (e) { busy = false; draw(); fail(e); }
+    };
+  };
+  await go(S.state.settings.lastBrowse || '');
+}
+
+function assetDialog(id) {
+  const a = S.assets.find((x) => x.id === id);
+  if (!a) return;
+  const folders = [...new Set(S.assets.map((x) => x.folder).filter(Boolean))];
+  const m = modal(`<div class="dhead" data-narrow>${esc(a.name)}</div><div class="dbody">
+    <label class="field"><span>Name</span><input id="aName" value="${esc(a.name)}" spellcheck="false"></label>
+    <label class="field"><span>Folder</span><input id="aFolder" list="af" value="${esc(a.folder || '')}" spellcheck="false"><datalist id="af">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
+    <div class="dim" style="font-size:12.5px">${a.versions.length} version${a.versions.length === 1 ? '' : 's'}${a.source && a.source !== 'sketch' ? ' · imported from ' + esc(a.source) : ''}</div></div>
+    <div class="dfoot"><button class="btn danger" id="aDel">Delete asset</button><button class="btn" id="aShow">Show files</button><div class="grow"></div>
+    <button class="btn" id="aCancel">Cancel</button><button class="btn primary" id="aSave">Save</button></div>`);
+  $('#aCancel', m).onclick = closeModal;
+  $('#aShow', m).onclick = () => { const v = a.versions[a.versions.length - 1]; if (v) api(`/api/assets/${a.id}/versions/${v.id}/reveal`, {}).catch(fail); };
+  $('#aSave', m).onclick = async () => {
+    try { await api(`/api/assets/${a.id}/update`, { name: $('#aName', m).value.trim() || a.name, folder: $('#aFolder', m).value.trim() }); closeModal(); await refreshAssets(); renderCrumb(); } catch (e) { fail(e); }
+  };
+  $('#aDel', m).onclick = async () => {
+    if (!confirm(`Delete "${a.name}" and all ${a.versions.length} of its versions from Beshy? The file you imported is not touched.`)) return;
+    try {
+      await api(`/api/assets/${a.id}/delete`, {}); closeModal();
+      if (S.asset && S.asset.id === a.id) { S.asset = null; S.vid = null; S.notes = []; view.clear(); view2.clear(); renderVersions(); renderRefs(); renderEmpty(); drawOverlay(); renderRight(); $('#vpInfo').innerHTML = ''; }
+      await refreshAssets();
+    } catch (e) { fail(e); }
+  };
+}
+
+// ------------------------------------------------------------------ chrome
+function buildChrome() {
+  $('#assetsTitle').innerHTML = `${ic('folder')} Assets`;
+  $('#refTitle').innerHTML = `${ic('star')} Reference`;
+  $('#btnImport').innerHTML = `${ic('up')} Import`;
+  $('#btnSketch').innerHTML = `${ic('pencil')} Sketch`;
+  $('#btnSettings').innerHTML = ic('gear');
+  $('#btnOpenBlender').innerHTML = `${ic('cube')} Open in Blender`;
+  $('#btnFrame').innerHTML = ic('target');
+  $('#btnGrid').innerHTML = ic('grid');
+  $('#btnRender').innerHTML = `${ic('camera')} Blender render`;
+  $('#verIcon').innerHTML = ic('layers');
+  $('#modeSeg').innerHTML = [['lit', 'sun', 'Lit'], ['clay', 'circle', 'Clay'], ['wire', 'wire', 'Wire'], ['unlit', 'box', 'Unlit']]
+    .map(([id, i, l], n) => `<button data-mode="${id}" class="${id === 'lit' ? 'on' : ''}" title="${l} (${n + 1})">${ic(i)} ${l}</button>`).join('');
+  $('#viewSeg').innerHTML = [['front', 'Front'], ['right', 'Side'], ['back', 'Back'], ['top', 'Top'], ['persp', 'Perspective']]
+    .map(([id, l]) => `<button data-view="${id}">${id === 'persp' ? ic('cube') : id === 'front' ? ic('camera') : ''} ${l}</button>`).join('');
+  $('#tools').innerHTML = TOOLS.map(([id, i, tip]) => `<button data-tool="${id}" title="${esc(tip)}" class="${id === 'orbit' ? 'on' : ''}">${ic(i)}</button>`).join('')
+    + `<div class="tsep"></div><button id="btnClearMarks" title="Delete all notes on this version">${ic('trash')}</button>`;
+}
+function setMode(m) {
+  S.mode = m; view.setMode(m); view2.setMode(m);
+  $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+}
+$('#modeSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); });
+$('#viewSeg').addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) view.frame(b.dataset.view); });
+$('#tools').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tool]');
+  if (b) return setTool(b.dataset.tool);
+  if (e.target.closest('#btnClearMarks') && S.notes.length && confirm('Delete all notes on this version?')) {
+    S.notes = []; S.active = null; updateHighlights(); drawOverlay(); renderRight(); saveReviewSoon(); updateHint();
+  }
+});
+$('#btnFrame').onclick = () => view.frame('persp');
+$('#btnGrid').onclick = (e) => { view.showGrid = !view.showGrid; e.currentTarget.classList.toggle('on', view.showGrid); view.request(); };
+$('#btnImport').onclick = () => importDialog().catch(fail);
+$('#btnSketch').onclick = () => setCenter('sketch');
+$('#btnSettings').onclick = $('#aiChip').onclick = () => settingsDialog(false);
+$('#btnOpenBlender').onclick = () => S.asset && S.vid && api(`/api/assets/${S.asset.id}/versions/${S.vid}/open`, {}).then(() => toast(`Opening ${S.vid} in Blender. Edits you save there change this version.`)).catch(fail);
+$('#btnRender').onclick = async (e) => {
+  if (!S.asset || !S.vid) return;
+  const b = e.currentTarget, c = view.getCam();
+  b.disabled = true; b.innerHTML = '<div class="spin"></div> Rendering...';
+  try {
+    const j = await api(`/api/assets/${S.asset.id}/versions/${S.vid}/render`, { camera: { location: toBlender(c.pos), target: toBlender(c.target), fov: c.fov }, w: Math.round(W * 1.5), h: Math.round(H * 1.5), clay: S.mode === 'clay' });
+    $('#renderShot img').src = j.url; $('#renderShot').hidden = false;
+  } catch (err) { fail(err); }
+  b.disabled = false; b.innerHTML = `${ic('camera')} Blender render`;
+};
+$('#renderShot button').onclick = () => ($('#renderShot').hidden = true);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { if (!$('#modal').hidden && !$('#modal .dialog #sSave')) closeModal(); else if (!$('#renderShot').hidden) $('#renderShot').hidden = true; else setTool('orbit'); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && S.center === 'review') return sendRevision().catch(fail);
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || e.ctrlKey || e.altKey || !$('#modal').hidden || S.center !== 'review') return;
+  const k = e.key.toLowerCase();
+  const map = { v: 'orbit', p: 'pen', c: 'circle', a: 'arrow', b: 'box', t: 'text', f: 'faces', e: 'eraser' };
+  if (map[k]) { setTool(map[k]); e.preventDefault(); }
+  else if (k === 'g') $('#btnGrid').click();
+  else if (k === 'home') view.frame('persp');
+  else if ('1234'.includes(k)) setMode(['lit', 'clay', 'wire', 'unlit'][+k - 1]);
+});
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  buildChrome();
+  S.state = await api('/api/state');
+  renderChips();
+  await refreshAssets();
+  renderVersions(); renderRefs(); renderEmpty(); renderRight();
+  const last = new URLSearchParams(location.hash.slice(1)).get('asset') || localStorage.getItem('beshy.asset');
+  const pick = S.assets.find((a) => a.id === last && a.versions.length) || S.assets.find((a) => a.versions.length);
+  if (pick) await selectAsset(pick.id);
+  if (S.state.jobs.length) watchJob(S.state.jobs[0]);
+  if (!S.state.settings.onboarded) settingsDialog(true);
+  setInterval(() => fetch('/api/ping').catch(() => {}), 20000);
+  fetch('/api/ping').catch(() => {});
+  selfTest();
+}
+
+// #test=marks|settings|sketch|import|wire : drives the UI for automated screenshots.
+async function selfTest() {
+  const t = new URLSearchParams(location.hash.slice(1)).get('test');
+  if (!t) return;
+  await new Promise((r) => setTimeout(r, 400));
+  if (t === 'settings') return settingsDialog(false);
+  if (t === 'import') return importDialog();
+  if (t === 'sketch') { setCenter('sketch'); skx.strokeStyle = '#2a2724'; skx.lineWidth = 4; skx.strokeRect(500, 300, 400, 500); skDirty = true; return; }
+  if (t === 'sketchsend') {
+    setCenter('sketch');
+    skx.strokeStyle = '#2a2724'; skx.lineWidth = 5; skx.lineJoin = 'round';
+    skx.strokeRect(520, 380, 360, 480);               // body
+    skx.strokeRect(560, 160, 60, 220);                // antenna
+    skx.strokeRect(690, 330, 70, 50); skx.strokeRect(780, 330, 70, 50);   // knobs
+    skx.strokeRect(570, 440, 260, 120);               // screen
+    for (let i = 0; i < 4; i++) skx.strokeRect(580, 610 + i * 50, 240, 22);  // speaker slots
+    skx.strokeStyle = '#e2452f'; skx.strokeRect(490, 520, 30, 120);
+    skx.fillStyle = '#e2452f'; skx.font = '34px Segoe UI'; skx.fillText('orange talk button', 150, 590);
+    skDirty = true;
+    Object.assign(SK, { name: 'Rescue radio', folder: 'Gear', height: '24', prompt: 'A chunky handheld rescue radio: olive green body with a dark rubber bumper, short thick antenna, two knobs on top, a small screen, speaker slots and an orange push-to-talk button on the side.', style: 'Stylised and chunky with generous bevels, like a toy. Matte painted plastic.' });
+    renderRight();
+    await sendSketch();
+    return;
+  }
+  if (t === 'wire') return setMode('wire');
+  if (t === 'clay') return setMode('clay');
+  if (t === 'compare') { $('#cmpToggle').checked = true; S.compare = true; S.cmpVid = 'V01'; S.cmpVidPinned = true; renderVersions(); await syncCompare(); return; }
+  if (t === 'send' && S.asset) {
+    S.notes = []; S.instruction = new URLSearchParams(location.hash.slice(1)).get('instr') || '';
+    addMark({ kind: 'circle', shape: { type: 'circle', pts: [toU(W * 0.42, H * 0.12), toU(W * 0.6, H * 0.36)] } });
+    S.notes[0].text = new URLSearchParams(location.hash.slice(1)).get('note') || '';
+    await sendRevision();
+    return;
+  }
+  if (t === 'marks' && S.asset) {
+    S.notes = [];
+    addMark({ kind: 'circle', shape: { type: 'circle', pts: [toU(W * 0.36, H * 0.52), toU(W * 0.46, H * 0.66)] } });
+    S.notes[0].text = 'Add volume at the wrist. Keep the glove silhouette.';
+    addMark({ kind: 'arrow', shape: { type: 'arrow', pts: [toU(W * 0.66, H * 0.2), toU(W * 0.53, H * 0.3)] } });
+    S.notes[1].text = 'Raise the collar under the chin.';
+    drag = { tris: [], keys: new Set(), objects: new Set() };
+    for (let i = 0; i < 40; i++) brush(W * 0.47 + i * 2, H * 0.8 + Math.sin(i / 4) * 10);
+    const d = drag; drag = null;
+    if (d.tris.length) addMark({ kind: 'faces', tris: d.tris, objects: [...d.objects], hit: d.first });
+    S.preserve = ['Silhouette', 'Helmet'];
+    document.activeElement.blur(); renderRight();
+    document.title = 'TEST notes=' + S.notes.length + ' anchors=' + S.notes.filter((n) => n.anchor).length;
+  }
+}
+boot().catch((e) => { fail(e); api('/api/clientlog', { msg: 'boot: ' + (e.stack || e) }).catch(() => {}); });
