@@ -508,7 +508,7 @@ function renderVersions() {
     for (const v of a.versions) {
       const tip = [v.id, v.title, v.model ? `${v.model} (${v.effort})` : ''].filter(Boolean).join(' - ');
       h += `<div class="ver ${v.id === S.vid ? 'sel' : ''} ${S.compare && v.id === S.cmpVid && v.id !== S.vid ? 'cmp' : ''}" data-v="${v.id}" title="${esc(tip)}">
-        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex' }[v.kind] || (v.variant && v.variant.n > 1 ? ` · take ${v.variant.i}` : '')}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
+        <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex' }[v.kind] || (v.variant && v.variant.n > 1 ? ` · T${v.variant.i}` : '')}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
     }
     for (const j of activeJobsFor(a.id)) if (j.kind !== 'critique') h += `<div class="ver pending" title="${esc(j.phase || '')}"><div class="spin"></div><span>${esc(j.version)}</span></div>`;
   }
