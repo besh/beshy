@@ -24,7 +24,7 @@ svg.ic { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none
   display: flex; align-items: center; gap: 11px; padding: 0 14px; min-width: 0; }
 
 .brand { display: flex; align-items: center; gap: 9px; font-size: 19px; letter-spacing: .2px; }
-.logo { width: 26px; height: 26px; background: url(icon.png) center/contain no-repeat; }
+.logo { width: 26px; height: 26px; background: url(logo.svg) center/contain no-repeat; }
 .sep { width: 1px; height: 22px; background: var(--line2); }
 .crumb { display: flex; gap: 10px; align-items: center; font-size: 15px; color: var(--dim); white-space: nowrap; overflow: hidden; }
 .crumb b { color: var(--text); font-weight: 600; }

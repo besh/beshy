@@ -44,7 +44,7 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\AGENTS.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\server\*.py"; DestDir: "{app}\server"; Flags: ignoreversion
-Source: "..\tools\*.py"; DestDir: "{app}\tools"; Flags: ignoreversion
+Source: "..\tools\beshy_blender.py"; DestDir: "{app}\tools"; Flags: ignoreversion
 Source: "..\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
