@@ -4,6 +4,10 @@ Draw on a 3D model, say what is wrong, and let an AI agent revise it in Blender.
 Beshy runs on your PC, uses Blender under the hood, and uses the AI subscriptions
 you are already signed in to (Claude via Claude Code, OpenAI via Codex). No API keys.
 
+![Review tab](docs/review.png)
+![Retopology tab](docs/retopology.png)
+![UV tab](docs/uv.png)
+
 ## Start
 
 Double-click **Beshy** on the desktop (or `Beshy.vbs` in this folder).
