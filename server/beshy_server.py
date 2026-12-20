@@ -16,6 +16,10 @@ WORK = os.environ.get("BESHY_WORKSPACE") or os.path.join(ROOT, "workspace")
 ASSETS = os.path.join(WORK, "assets")
 SETTINGS_PATH = os.path.join(WORK, "settings.json")
 PORT = int(os.environ.get("BESHY_PORT", "47810"))
+try:
+    VERSION = open(os.path.join(ROOT, "VERSION")).read().strip()
+except Exception:
+    VERSION = "dev"
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODEL_EXT = (".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply")
 TASKS = {"revise": "Revise a model from review notes", "sketch": "Build a model from a sketch",
@@ -1326,7 +1330,7 @@ class H(BaseHTTPRequestHandler):
             p = urllib.parse.unquote(u.path)
             if p == "/api/ping":
                 LAST_PING = time.time()
-                return self.send_json({"ok": True, "app": "beshy"})
+                return self.send_json({"ok": True, "app": "beshy", "version": VERSION, "workspace": WORK})
             if p == "/api/state":
                 return self.send_json(public_state())
             if p == "/api/assets":

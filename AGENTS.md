@@ -5,12 +5,15 @@ other projects (T3 threads, terminals) that need to pick models up from Beshy or
 
 ## Where things are
 
-    E:\Beshy\workspace\assets\<asset-id>\asset.json                 name, folder, source, saved views
-    E:\Beshy\workspace\assets\<asset-id>\versions\V01\model.blend   the model (source of truth for that version)
+`<workspace>` is `Documents\Beshy` for an installed copy, or `workspace\` beside the code when run from
+source (`E:\Beshy\workspace` on Dave's PC). `GET /api/ping` returns the exact path in `workspace`.
+
+    <workspace>\assets\<asset-id>\asset.json                 name, folder, source, saved views
+    <workspace>\assets\<asset-id>\versions\V01\model.blend   the model (source of truth for that version)
                                                     \model.glb     viewport copy (not full quality)
                                                     \meta.json     kind, base version, summary, stats, model used
                                                     \review.json   the artist's notes on that version
-    E:\Beshy\workspace\handoff\<asset>_<version>_<time>\BRIEF.md   a review handed to an outside agent
+    <workspace>\handoff\<asset>_<version>_<time>\BRIEF.md   a review handed to an outside agent
 
 The highest-numbered version is the newest. Never edit files under `versions/`; hand results back as a new version.
 

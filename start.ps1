@@ -1,7 +1,12 @@
 # Starts the Beshy server on Blender's bundled Python and opens the app window.
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $blender = $null
-$settings = Join-Path $root 'workspace\settings.json'
+# An installed copy keeps its library in Documents\Beshy; a copy run from its folder keeps it beside the code.
+if (-not $env:BESHY_WORKSPACE -and (Test-Path (Join-Path $root 'installed'))) {
+    $env:BESHY_WORKSPACE = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Beshy'
+}
+$work = if ($env:BESHY_WORKSPACE) { $env:BESHY_WORKSPACE } else { Join-Path $root 'workspace' }
+$settings = Join-Path $work 'settings.json'
 if (Test-Path $settings) {
     try { $b = (Get-Content $settings -Raw | ConvertFrom-Json).blender; if ($b -and (Test-Path $b)) { $blender = $b } } catch {}
 }

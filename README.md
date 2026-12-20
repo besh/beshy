@@ -13,10 +13,17 @@ you are already signed in to (Claude via Claude Code, OpenAI via Codex). No API 
 ![Retopology tab](docs/retopology.png)
 ![UV tab](docs/uv.png)
 
-## Start
+## Install
 
-Double-click **Beshy** on the desktop (or `Beshy.vbs` in this folder).
-Run `install-shortcut.ps1` once to (re)create the desktop and Start menu shortcuts.
+Download **[Beshy-Setup.exe](https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe)** and run it.
+It installs for your user only (no admin needed), adds Start menu and desktop shortcuts, and offers to
+install Blender if it is missing. Your library is kept in `Documents\Beshy`, so updating or removing
+Beshy never touches your models. The installer is not code-signed, so Windows SmartScreen may ask you
+to confirm: choose **More info**, then **Run anyway**.
+
+To run from source instead, clone this repo and double-click `Beshy.vbs`
+(`install-shortcut.ps1` makes shortcuts; the library is then `workspace\` beside the code).
+`installer\build.ps1` rebuilds the installer with Inno Setup 6.
 
 Needs: Windows, Blender 4.2+ (tested on 4.5), Edge or Chrome, and at least one of
 Claude Code or Codex installed and signed in.

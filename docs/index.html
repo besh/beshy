@@ -90,7 +90,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--d
   <h1>Draw on a 3D model. <em>Let AI fix it in Blender.</em></h1>
   <p class="lede">Beshy is a free Windows app for iterating on 3D models. Sketch an idea or mark up what is wrong, and an AI agent does the Blender work using the Claude or OpenAI subscription you already pay for.</p>
   <div class="btns">
-    <a class="btn primary" href="#start">Get started</a>
+    <a class="btn primary" href="https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe">Download for Windows</a>
     <a class="btn" href="https://github.com/besh/beshy">View on GitHub</a>
   </div>
   <img class="shot" src="revise.png" alt="Beshy review tab: a 3D radio with a circle, a box and an arrow drawn on it, and the three numbered notes beside it" width="3360" height="2000">
@@ -161,16 +161,15 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--d
 
 <section id="start">
   <h2>Get started</h2>
-  <p class="sub">There is no installer yet. Beshy runs from its folder, on the Python that ships inside Blender.</p>
+  <p class="sub">A small installer sets everything up. Beshy runs on the Python that ships inside Blender, so there is nothing else to install.</p>
   <ol class="start">
-    <li>Have <strong>Windows</strong>, <strong>Blender 4.2 or newer</strong> (tested on 4.5), and <strong>Edge or Chrome</strong>.</li>
+    <li>Have <strong>Windows 10 or 11</strong>. Beshy uses <strong>Blender 4.2 or newer</strong> (tested on 4.5) and <strong>Edge or Chrome</strong>.</li>
     <li>Install and sign in to at least one of <a href="https://claude.com/claude-code">Claude Code</a> or <a href="https://github.com/openai/codex">Codex</a>.</li>
-    <li>Get the code:
-      <pre>git clone https://github.com/besh/beshy.git</pre>
-      or <a href="https://github.com/besh/beshy/archive/refs/heads/main.zip">download the zip</a> and unpack it.</li>
-    <li>Double-click <code>Beshy.vbs</code> in the folder. Run <code>install-shortcut.ps1</code> once if you want desktop and Start menu shortcuts.</li>
+    <li>Download and run <a href="https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe"><strong>Beshy-Setup.exe</strong></a> (2 MB, no admin needed). It offers to install Blender if you do not have it. The installer is not code-signed yet, so Windows may ask you to confirm: choose <em>More info</em>, then <em>Run anyway</em>.</li>
+    <li>Start <strong>Beshy</strong> from the Start menu. Your models are kept in <code>Documents\Beshy</code>.</li>
     <li>On first run Beshy finds Blender and your AI subscriptions. Pick a default and start.</li>
   </ol>
+  <p class="sub">Prefer the source? <code>git clone https://github.com/besh/beshy.git</code> and double-click <code>Beshy.vbs</code>.</p>
   <div class="note"><strong style="color:var(--text)">Know before you run it:</strong> the AI agents run with their permission prompts turned off so they can drive Blender unattended. They are told to work only inside the version folder they are editing, but nothing enforces that.</div>
 </section>
 
