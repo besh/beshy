@@ -660,10 +660,31 @@ Blender {ver} is installed at {q}. Always run it headless from this folder.
 """
 
 
+WELD_CHECK = """- Before saving, prove it is welded. Run this in Blender on the main mesh and fix the model until it prints `shells 1 open_or_bad_edges 0`:
+  ```python
+  import bpy, bmesh
+  o = bpy.context.view_layer.objects.active; bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table()
+  seen = set(); shells = 0
+  for v in bm.verts:
+      if v.index in seen: continue
+      shells += 1; stack = [v]; seen.add(v.index)
+      while stack:
+          for e in stack.pop().link_edges:
+              for w in e.verts:
+                  if w.index not in seen: seen.add(w.index); stack.append(w)
+  print("shells", shells, "open_or_bad_edges", sum(1 for e in bm.edges if not e.is_manifold))
+  ```
+  If a union fails or leaves holes, fix the two pieces (make each closed, overlap them properly) and union again; do not give up
+  and leave them separate. Put the two numbers in the summary."""
+
+
 def common_rules():
     return """## Rules
 - Blender units are metres, Z is up, and the model's front faces -Y.
 - Keep object names, the hierarchy, origins, armatures/vertex groups and UVs intact unless a note requires otherwise.
+- Keep the model welded. Geometry you add or reshape must be fused into the mesh it belongs to (shared vertices, one skin), never
+  left as a separate shell pushed into the surface or floating near it. If a mesh was one closed, welded surface when you got it,
+  it must still be one when you finish. This does not apply where this brief itself asks you to split the model into parts.
 - The Beshy viewport shows glTF: Principled BSDF base colour, metallic, roughness and image textures.
   Procedural shader nodes only show in Blender renders, so make sure each material's look still reads from its
   Principled BSDF base colour.
@@ -997,11 +1018,20 @@ def write_sketch_brief(d, asset, payload, blender, ver):
         L += ["", "## Style"] + ["- " + x for x in style]
     L += variant_lines(payload)
     L += ["", "## How to build it",
-          "- Decompose the asset into separate, sensibly named meshes parented to one root Empty named after the asset.",
+          "- Deliver ONE mesh object named after the asset: a single continuous, welded, watertight surface. You may model the parts "
+          "separately while you work, but before you finish fuse them into one (Boolean modifier, UNION, EXACT solver, applied, part by "
+          "part), so parts become one skin where they meet. No interpenetrating shells, no floating pieces, no faces hidden inside.",
+          "- Bevel and round each part before fusing it; after the last union merge by distance, recalculate normals outward and shade "
+          "smooth with sharp edges kept (auto smooth or weighted normals).",
+          "- Colours come from material slots on that one mesh: assign each region's faces to its material (a Boolean keeps the materials "
+          "of the pieces it joins).",
+          "- Only keep something as its own object if it cannot be part of the skin (see-through glass, a part the artist says must move "
+          "or come off, or anything the description asks to keep separate). Parent it to the main mesh and say so in the summary.",
+          WELD_CHECK,
           "- Put the model on the ground: lowest point at Z = 0, centred on X/Y, front facing -Y.",
           "- Get the big forms and silhouette right first (compare a clay render against the sketch), then add secondary forms, then small details.",
-          "- Give every part a named material with a believable base colour, roughness and metallic value.",
-          "- Run `bpy.ops.uv.smart_project()` on each mesh once its shape is final.",
+          "- Give every region a named material with a believable base colour, roughness and metallic value.",
+          "- Run `bpy.ops.uv.smart_project()` on the mesh once its shape is final.",
           "- Remove any leftover default objects, cameras and lights.", "",
           tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % BTOOL, shots="", cams=""),
           common_rules().replace("one or two plain sentences per note saying what you changed",
