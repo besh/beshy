@@ -450,8 +450,13 @@ class Job:
         """Newest check render the agent has made, so the UI can show work in progress."""
         try:
             cd = os.path.join(self.dir, "checks")
-            best = max((e for e in os.scandir(cd) if e.name.lower().endswith(".png") and e.stat().st_size > 2000),
-                       key=lambda e: e.stat().st_mtime, default=None)
+            files = [e for e in os.scandir(cd) if e.name.lower().endswith(".png") and e.stat().st_size > 2000]
+            best = max(files, key=lambda e: e.stat().st_mtime, default=None)
+            if best:
+                # A batch of views lands together; show the artist's own angle or the three-quarter view, not whichever was written last.
+                same = sorted((e for e in files if best.stat().st_mtime - e.stat().st_mtime < 8
+                               and (e.name.startswith("shot_") or e.name == "three_quarter.png")), key=lambda e: e.name)
+                best = same[0] if same else best
             if not best or time.time() - best.stat().st_mtime < 0.7:
                 return ""
             rel = os.path.relpath(best.path, ASSETS).replace(os.sep, "/")
@@ -463,6 +468,12 @@ class Job:
         text = (text or "").strip()
         if not text:
             return
+        if kind == "tool" and getattr(self, "dir", ""):
+            # Show paths relative to the version folder instead of the full path on this PC.
+            nd = os.path.normpath(self.dir)
+            for d in (nd.replace("\\", "\\\\"), nd, nd.replace("\\", "/")):
+                text = re.sub(re.escape(d) + r"[\\/]+", "", text, flags=re.I)
+                text = re.sub(re.escape(d), ".", text, flags=re.I)
         if len(text) > 1500:
             text = text[:1500] + " ..."
         with LOCK:

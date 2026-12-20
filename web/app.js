@@ -1662,6 +1662,33 @@ async function selfTest() {
   if (t === 'fix') return fixMesh();
   if (hp.get('v') && S.asset && S.asset.versions.find((x) => x.id === hp.get('v'))) { await selectVersion(hp.get('v')); if (hp.get('stage')) setStage(hp.get('stage')); }
   if (hp.get('anim')) { $('#animSel').value = hp.get('anim'); view.playClip(+hp.get('anim')); if (hp.get('at')) { view.mixer.setTime(+hp.get('at')); view.playing = -1; view.render(); } }
+  // Scripted demo: load a sketch image and fill the form, or place given marks on the model; optionally send.
+  if (t === 'demo') {
+    const ai = hp.get('model') ? { provider: hp.get('prov') || 'claude', model: hp.get('model'), effort: hp.get('effort') || 'medium' } : null;
+    if (hp.get('img')) {
+      setCenter('sketch');
+      const blob = await (await fetch(hp.get('img'))).blob();
+      sketchLoad(await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); }));
+      await new Promise((r) => setTimeout(r, 600));
+      for (const k of ['name', 'folder', 'height', 'prompt', 'style', 'bevel', 'detail']) if (hp.get(k) !== null) SK[k] = hp.get(k);
+      if (ai) S.ai.sketch = ai;
+      renderRight();
+      if (hp.get('send')) await sendSketch();
+      return;
+    }
+    if (!S.asset) return;
+    if (hp.get('frame')) view.frame(hp.get('frame'));
+    S.notes = []; S.instruction = hp.get('instr') || '';
+    for (const m of JSON.parse(hp.get('marks') || '[]')) {
+      addMark({ kind: m.k, shape: { type: m.k, pts: m.p.map(([x, y]) => toU(W * x, H * y)) } });
+      S.notes[S.notes.length - 1].text = m.t || '';
+    }
+    if (hp.get('pass')) S.recipe.review.pass = hp.get('pass');
+    if (ai) S.ai.revise = ai;
+    S.active = null; setTool('orbit'); document.activeElement.blur(); drawOverlay(); renderRight();
+    if (hp.get('send')) await sendRevision();
+    return;
+  }
   if (t === 'critique') return sendCritique();
   if (t === 'export') return exportDialog();
   if (t === 'vmenu') return versionMenu(S.vid);

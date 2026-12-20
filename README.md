@@ -8,7 +8,8 @@ you are already signed in to (Claude via Claude Code, OpenAI via Codex). No API 
 
 ![Sketch a model](docs/sketch.png)
 ![The agent building it in Blender](docs/building.png)
-![Mark what is wrong and send a revision](docs/revise.png)
+![Mark what you want changed](docs/revise.png)
+![The revised version](docs/revised.png)
 ![Retopology tab](docs/retopology.png)
 ![UV tab](docs/uv.png)
 

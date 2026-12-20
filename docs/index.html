@@ -93,12 +93,12 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--d
     <a class="btn primary" href="#start">Get started</a>
     <a class="btn" href="https://github.com/besh/beshy">View on GitHub</a>
   </div>
-  <img class="shot" src="revise.png" alt="Beshy review tab: a radio model with a red box drawn around the speaker grille and the note 'the grill should be inset into the model'" width="1760" height="983">
+  <img class="shot" src="revise.png" alt="Beshy review tab: a 3D radio with a circle, a box and an arrow drawn on it, and the three numbered notes beside it" width="3360" height="2000">
 </div>
 
 <section id="how">
   <h2>From a doodle to a model you can direct</h2>
-  <p class="sub">These three screenshots are one real session: a rough sketch, built and then revised by OpenAI's Codex.</p>
+  <p class="sub">Every screenshot here is a real run: one rough sketch, built and then revised by Claude Fable 5.2 working in Blender. Nothing was touched up by hand.</p>
 
   <div class="step">
     <div class="txt">
@@ -106,26 +106,37 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--d
       <h3>Sketch it</h3>
       <p>Draw the thing, or load a drawing. Say what it is in a sentence, set how rounded and how detailed it should be, and press Build model. Flat front, side, back and top views are there when you want tighter control.</p>
     </div>
-    <img class="shot" src="sketch.png" alt="A hand-drawn sketch of a hand-held radio on Beshy's sketch page" width="2000" height="1088" loading="lazy">
+    <img class="shot" src="sketch.png" alt="A rough hand-drawn sketch of a hand-held radio on Beshy's sketch page, with a short description beside it" width="3360" height="2000" loading="lazy">
   </div>
 
   <div class="step">
     <div class="txt">
       <div class="num">2</div>
       <h3>Watch it get built</h3>
-      <p>The agent works in Blender in the background. Its check renders and a plain-language log show up live in the job card, so you can see where it is heading and cancel early if it is off course.</p>
+      <p>The agent works in Blender in the background. Its check renders and a running log show up live in the job card, so you can see where it is heading and cancel early if it is off course.</p>
     </div>
-    <img class="shot" src="building.png" alt="The job card showing a grey clay render of the radio while the agent works" width="2000" height="1088" loading="lazy">
+    <img class="shot" src="building.png" alt="The job card showing a render of the radio taking shape while the agent works" width="3360" height="2000" loading="lazy">
   </div>
 
   <div class="step">
     <div class="txt">
       <div class="num">3</div>
-      <h3>Mark what is wrong</h3>
-      <p>Orbit the result and draw straight on it: pen, circle, arrow, box, text, painted faces or a 3D pin. Each mark becomes a numbered note. Press Generate revision and the fix lands as the next version, with the old one kept for comparison.</p>
+      <h3>Mark what you want changed</h3>
+      <p>Orbit the result and draw straight on it: pen, circle, arrow, box, text, painted faces or a 3D pin. Each mark becomes a numbered note. Here: a knob on top, a display on the side, a hazard stripe on the base.</p>
     </div>
-    <img class="shot" src="revise.png" alt="A red box drawn around the radio's speaker grille with a note asking for it to be inset" width="1760" height="983" loading="lazy">
+    <img class="shot" src="revise.png" alt="The built radio with a circle, a box and an arrow drawn on it, each with a numbered note" width="3360" height="2000" loading="lazy">
   </div>
+
+  <div class="step">
+    <div class="txt">
+      <div class="num">4</div>
+      <h3>Get the next version</h3>
+      <p>Press Generate revision and the changes land as a new version, with a plain summary of what was done for each note. The old version is kept, so you can wipe between the two or go back.</p>
+    </div>
+    <img class="shot" src="revised.png" alt="The revised radio with a channel knob, a glowing display reading 16 and a yellow and black striped base" width="3360" height="2000" loading="lazy">
+  </div>
+
+  <figure style="margin:56px 0 0"><img class="shot" src="compare.png" alt="A side-by-side wipe between the revised radio and the first version" width="3360" height="2000" loading="lazy"><figcaption>Compare: wipe between the new version (left) and the one before it (right)</figcaption></figure>
 </section>
 
 <section id="features">
