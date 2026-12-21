@@ -1067,7 +1067,8 @@ def write_sketch_brief(d, asset, payload, blender, ver):
         shutil.copy2(os.path.join(rd, fn), os.path.join(inp, fn))
         refs.append(fn)
     L = ["# Beshy sketch-to-model brief", "",
-         "Build a new 3D model called **%s** in Blender from the artist's sketch and description." % asset["name"], "",
+         "Build a new 3D model called **%s** in Blender from what the artist gave you: a description, and any sketch, view drawings "
+         "or concept art listed below." % asset["name"], "",
          "## Files in this folder",
          "- `model.blend` - an empty scene. Build the model in it and save back to this exact file."]
     if has_sketch:
@@ -1087,7 +1088,11 @@ def write_sketch_brief(d, asset, payload, blender, ver):
               "Where two drawings disagree, trust the front view for widths and heights and the side view for depths, and say so in the summary."
               % ", ".join(views)]
     for fn in refs:
-        L.append("- `input/%s` - reference / concept art for style and detail." % fn)
+        if has_sketch or views:
+            L.append("- `input/%s` - reference / concept art for style and detail." % fn)
+        else:
+            L.append("- `input/%s` - concept art. There is no sketch, so this is the design to build: match its shapes, proportions, "
+                     "colours and details. If several images disagree, follow the first and say so in the summary." % fn)
     L += ["", "## What to build", (payload.get("prompt") or "").strip() or "The object shown in the sketch."]
     if payload.get("height"):
         L.append("\nOverall height: about %s cm (model it at real scale; 1 Blender unit = 1 m)." % payload["height"])

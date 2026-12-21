@@ -909,6 +909,8 @@ $('#right').addEventListener('click', (e) => {
   }
   if (e.target.closest('#btnCritique')) return sendCritique().catch(fail);
   if (e.target.closest('#palAdd')) { if (SK.palette.length < 8) SK.palette.push(['#6b7a3c', '#2b2d31', '#f5822a', '#c9c2b4', '#e9e2d2', '#3d4046', '#b23a2e', '#3a6ea5'][SK.palette.length]); savePalette(); return renderRight(); }
+  if (e.target.closest('#skRefAdd')) return $('#skRefFile').click();
+  if (e.target.dataset.skrefdel !== undefined) { skRefs.splice(+e.target.dataset.skrefdel, 1); return renderRight(); }
   if (e.target.dataset.paldel !== undefined) { SK.palette.splice(+e.target.dataset.paldel, 1); savePalette(); return renderRight(); }
   if (e.target.closest('#btnBuild')) return sendSketch().catch(fail);
   const card = e.target.closest('.note');
@@ -1406,6 +1408,7 @@ const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.g
 const savePalette = () => localStorage.setItem('beshy.palette', JSON.stringify(SK.palette));
 const sk = $('#sketchCanvas'), skx = sk.getContext('2d');
 let skTool = 'pencil', skDirty = false, skDown = null, skView = 'main';
+const skRefs = [];     // concept art for the next build: [{ name, data }]
 const skStore = {};   // view -> PNG data URL, for the views that are not on the canvas right now
 const SK_VIEWS = [['main', 'Sketch'], ['front', 'Front'], ['side', 'Side'], ['back', 'Back'], ['top', 'Top']];
 function skStash() { if (skDirty) skStore[skView] = sk.toDataURL('image/png'); else delete skStore[skView]; }
@@ -1453,16 +1456,24 @@ $('#btnSketchClose').onclick = () => setCenter('review');
 $('.sketchvp').addEventListener('dragover', (e) => e.preventDefault());
 $('.sketchvp').addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) sketchLoad(await readFile(f)); });
 
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'skRefFile') return;
+  for (const f of e.target.files) if (skRefs.length < 6) skRefs.push({ name: f.name, data: await readFile(f) });
+  renderRight();
+});
 function renderSketchPanel() {
   const folders = [...new Set(S.assets.map((a) => a.folder).filter(Boolean))];
   const busy = jobsFull();
-  $('#right').innerHTML = `<div class="panel" style="flex:none"><div class="rhead">${ic('spark')} Sketch to model</div></div>
+  $('#right').innerHTML = `<div class="panel" style="flex:none"><div class="rhead">${ic('spark')} New model</div></div>
     <div id="jobCard"></div>
-    <div class="card"><div class="dim" style="margin-bottom:10px">Draw the thing (or load a sketch), describe it, and the AI builds a first version in Blender. Then review it like any other model.</div>
+    <div class="card"><div class="dim" style="margin-bottom:10px">Start a model from a description, concept art, a sketch, or any mix of them. The AI builds a first version in Blender${curProject() ? ' in the project <b>' + esc((S.projects.find((p) => p.id === curProject()) || {}).name || '') + '</b>, following its art direction' : ''}. Then review it like any other model. The canvas on the left is optional.</div>
       <label class="field"><span>Name</span><input data-sk="name" value="${esc(SK.name)}" placeholder="Rescue radio" spellcheck="false"></label>
       <label class="field"><span>Folder (optional)</span><input data-sk="folder" value="${esc(SK.folder)}" list="folders" placeholder="Gear" spellcheck="false"><datalist id="folders">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
       <label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
       <label class="field"><span>What is it?</span><textarea data-sk="prompt" rows="4" placeholder="A chunky handheld rescue radio with an orange push-to-talk button and a rubber bumper." spellcheck="false">${esc(SK.prompt)}</textarea></label>
+      <div class="field"><span>Concept art (optional, up to 6 images)</span></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${skRefs.map((r, i) => `<span style="position:relative"><img src="${r.data}" title="${esc(r.name)}" style="width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line)"><button class="iconbtn" data-skrefdel="${i}" title="Remove" style="position:absolute;top:0;right:0;background:var(--panel)">&times;</button></span>`).join('')}
+        ${skRefs.length < 6 ? '<button class="btn small" id="skRefAdd" style="height:64px">Add image</button>' : ''}<input type="file" id="skRefFile" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
       <label class="field"><span>Art style (remembered)</span><textarea data-sk="style" rows="3" placeholder="Stylised, chunky, bevelled forms; matte painted plastic..." spellcheck="false">${esc(SK.style)}</textarea></label>
       <label class="field"><span>Corner radius</span><input type="range" min="0" max="100" data-sk="bevel" value="${esc(SK.bevel)}"></label><div class="rangelbl"><span>sharp</span><span>soft</span></div>
       <label class="field" style="margin-top:8px"><span>Level of detail</span><input type="range" min="0" max="100" data-sk="detail" value="${esc(SK.detail)}"></label><div class="rangelbl"><span>blockout</span><span>fully detailed</span></div>
@@ -1475,9 +1486,10 @@ function renderSketchPanel() {
 }
 async function sendSketch() {
   skStash();
-  if (!SK.prompt.trim() && !Object.keys(skStore).length) return toast('Draw a sketch or describe what to build first.', true);
+  if (!SK.prompt.trim() && !Object.keys(skStore).length && !skRefs.length) return toast('Describe what to build, add concept art, or draw a sketch first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: curProject(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), ai: aiPayload('sketch') });
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: curProject(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), refs: skRefs.map((r) => r.data), ai: aiPayload('sketch') });
+  skRefs.length = 0;
   toast('Building. This usually takes several minutes.');
   await refreshAssets();
   watchJob(j.job);
@@ -1652,7 +1664,7 @@ function buildChrome() {
   $('#refOff').innerHTML = ic('x');
   $('#refTitle').innerHTML = `${ic('star')} Reference`;
   $('#btnImport').textContent = 'Import';
-  $('#btnSketch').textContent = 'Sketch';
+  $('#btnSketch').textContent = 'New'; $('#btnSketch').title = 'Start a new model from a description, concept art or a sketch';
   $('#btnSettings').innerHTML = ic('gear');
   $('#btnOpenBlender').innerHTML = `${ic('cube')} Open in Blender`;
   $('#btnFrame').innerHTML = ic('target');
