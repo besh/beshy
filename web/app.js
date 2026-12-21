@@ -58,7 +58,8 @@ async function api(path, body) {
   const r = await fetch(path, opt);
   let j = {};
   try { j = await r.json(); } catch (e) { /* not json */ }
-  if (!r.ok || j.error) throw new Error(j.error || r.statusText || 'Request failed');
+  // A failed job is a normal reply that carries its own error text and status.
+  if (!r.ok || (j.error && !j.status)) throw new Error(j.error || r.statusText || 'Request failed');
   return j;
 }
 function toast(msg, err = false, ms = 4200) {
@@ -1144,6 +1145,11 @@ function renderJob() {
   vb.hidden = !mine.length;
   if (mine.length) vb.innerHTML = `<div class="spin"></div><span>${mine.length > 1 ? `${mine.length} AI jobs running · ${mine.map((j) => esc(j.version)).join(', ')}` : `${esc(mine[0].phase)} · ${esc(mine[0].version)} · ${mm(mine[0])}`}</span>`;
 }
+async function syncJobs() {
+  // Shows every job the server is working on, including ones started or recovered while this window was not looking.
+  const st = await api('/api/state');
+  for (const j of st.jobs) if (!S.jobs.some((x) => x.id === j.id)) watchJob(j);
+}
 async function watchJob(first) {
   if (S.jobs.find((x) => x.id === first.id)) return;
   const job = { ...first, log: first.log || [], final: false };
@@ -1155,11 +1161,19 @@ async function watchJob(first) {
     await new Promise((r) => setTimeout(r, 1500));
     let j;
     try { j = await api(`/api/jobs/${id}?since=${job.log.length}`); misses = 0; } catch (e) {
-      if (++misses < 8) continue;
-      Object.assign(job, { final: true, status: 'error', phase: 'Lost', error: 'Beshy lost track of this job (was the app restarted?).' });
+      if (!/no such job/i.test(e.message || '')) {
+        // The server is not answering. Jobs outlive a restart, so keep asking instead of giving up.
+        if (++misses === 8) { job.phase = 'Reconnecting to Beshy'; renderJob(); }
+        continue;
+      }
+      // The server is up but does not know this id: drop the card and pick up whatever it is really running.
+      dropJob(job);
+      await syncJobs().catch(() => {});
+      await refreshAssets().catch(() => {});
       renderRight(); renderVersions();
       return;
     }
+    if (j.logLen < job.log.length) { job.log = []; continue; }   // the server restarted and began a new log
     if (!S.jobs.includes(job)) return;
     Object.assign(job, { ...j, log: job.log.concat(j.log) });
     if (['done', 'error', 'cancelled'].includes(j.status)) {
@@ -1367,7 +1381,7 @@ window.addEventListener('focus', () => refreshFromBlender(false));
 async function pollLibrary() {
   if (document.hidden || !S.state) return;
   const before = S.asset ? S.asset.versions.length : -1, count = S.assets.length;
-  try { await refreshAssets(); } catch (e) { return; }
+  try { await refreshAssets(); await syncJobs(); } catch (e) { return; }
   if (S.asset && S.asset.versions.length > before && before >= 0 && !activeJobsFor(S.asset.id).length) {
     const nv = S.asset.versions[S.asset.versions.length - 1];
     renderVersions();

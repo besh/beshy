@@ -1327,6 +1327,10 @@ def job_thread(job, payload, resume=False):
         job.status, job.phase = "done", "Done"
         job.say("sys", "Version %s is ready." % job.vid)
     except Exception as e:
+        if not job.cancel:
+            # When Beshy itself is being killed or Windows is shutting down, the agent often dies a moment before this
+            # process does. Hold off, so that job.json is still there for recover_jobs instead of being cleaned up as a failure.
+            time.sleep(6)
         job.error = str(e) if str(e) else repr(e)
         job.status = "cancelled" if job.cancel else "error"
         job.phase = "Cancelled" if job.cancel else "Failed"
@@ -2118,7 +2122,7 @@ def main():
     httpd = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     log("Beshy server on", PORT, "workspace", WORK)
     threading.Thread(target=detect_all, daemon=True).start()
-    threading.Thread(target=recover_jobs, daemon=True).start()
+    recover_jobs()   # before serving, so a waiting window finds its jobs on the first reply
     if "--stay" not in sys.argv:
         threading.Thread(target=idle_watch, args=(httpd,), daemon=True).start()
     if not headless:
