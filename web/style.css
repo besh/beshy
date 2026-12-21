@@ -82,6 +82,8 @@ select option { background: #1e1f22; }
 .st.working { background: var(--st-working); animation: stpulse 1.2s ease-in-out infinite; }
 .st.handed { background: var(--st-handed); } .st.review { background: var(--st-review); }
 .st.notes { background: var(--st-notes); } .st.approved { background: var(--st-approved); }
+.st.delivered { background: none; border: 2px solid var(--st-approved); }
+.chip.act { color: var(--acc); border-color: rgba(245,160,42,.5); }
 @keyframes stpulse { 50% { opacity: .35; } }
 .statusbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 10px 8px; }
 .statusbar:empty { display: none; }

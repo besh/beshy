@@ -405,11 +405,11 @@ async function refreshAssets() {
   renderTree();
 }
 // ------------------------------------------------------------------ status
-const STATUS = { working: 'AI working', handed: 'Handed off', review: 'To review', notes: 'Notes not sent', approved: 'Approved' };
+const STATUS = { working: 'AI working', handed: 'Handed off', review: 'To review', notes: 'Notes not sent', approved: 'Approved, to pick up', delivered: 'Picked up' };
 function localStatus() {
   // Keeps the selected asset's marker current between library polls.
   const a = S.asset;
-  if (a && a.versions.length && S.vid === a.versions[a.versions.length - 1].id && ['', 'notes', 'approved'].includes(a.status || '')) {
+  if (a && a.versions.length && S.vid === a.versions[a.versions.length - 1].id && ['', 'notes', 'approved', 'delivered'].includes(a.status || '')) {
     const n = S.notes.filter((x) => !x.resolved).length;
     a.status = n || (S.instruction || '').trim() ? 'notes' : (a.approved === S.vid ? 'approved' : '');
     a.statusText = n ? `${n} note${n === 1 ? '' : 's'} on ${S.vid} not sent yet` : a.status === 'notes' ? `An instruction on ${S.vid} is not sent yet` : a.status ? `${S.vid} approved` : '';
@@ -425,13 +425,25 @@ function renderStatusBar() {
   const keys = Object.keys(STATUS).filter((k) => n[k]);
   const untouched = inProj.filter((a) => !a.status).length;
   $('#statusBar').innerHTML = keys.length ? keys.map((k) => `<button class="chip ${S.statusF === k ? 'on' : ''}" data-sf="${k}" title="Show only these"><span class="st ${k}"></span>${STATUS[k]} ${n[k]}</button>`).join('')
-    + `<button class="chip ${S.statusF === 'none' ? 'on' : ''}" data-sf="none" title="Assets with nothing in progress">Untouched ${untouched}</button>` : '';
+    + `<button class="chip ${S.statusF === 'none' ? 'on' : ''}" data-sf="none" title="Assets with nothing in progress">Untouched ${untouched}</button>`
+    + (n.approved ? `<button class="chip act" id="readyPrompt" title="Copy a prompt that tells your agent to bring the approved models into your project">Copy pickup prompt</button>` : '') : '';
 }
 $('#statusBar').addEventListener('click', (e) => {
+  if (e.target.closest('#readyPrompt')) return copyPickupPrompt();
   const c = e.target.closest('[data-sf]');
   if (!c) return;
   S.statusF = S.statusF === c.dataset.sf ? '' : c.dataset.sf; renderStatusBar(); renderTree();
 });
+function copyPickupPrompt() {
+  const pid = curProject(), ready = S.assets.filter((a) => a.status === 'approved' && (!pid || a.project === pid));
+  const base = `http://127.0.0.1:${S.state.port || 47810}`, ws = S.state.workspace;
+  const text = `I approved ${ready.length} model${ready.length === 1 ? '' : 's'} in Beshy (${ready.map((a) => a.name).join(', ')}) and want ${ready.length === 1 ? 'it' : 'them'} brought into the project.\n`
+    + `GET ${base}/api/ready${pid ? '?project=' + pid : ''} lists what is waiting: asset id, approved version, the original source file and the path of the approved model.blend. `
+    + `For each one, export it with the "export" call in that list (or copy its model.blend), bring it into the project where its source came from, check it in the game, `
+    + `then POST the "markDelivered" call with {"version", "by", "path"} so Beshy shows it as picked up. `
+    + `If Beshy is closed, read ${ws}\\ready.json instead. Details are in ${S.state.agentsDoc || 'AGENTS.md'}.`;
+  navigator.clipboard.writeText(text).then(() => toast('Pickup prompt copied. Paste it to your agent.'), () => prompt('Copy this prompt:', text));
+}
 async function setAssetFlag(a, body) {
   try { await api(`/api/assets/${a.id}/update`, body); await refreshAssets(); } catch (e) { fail(e); }
 }
@@ -535,7 +547,7 @@ function renderTree() {
       h += `<div class="arow ${S.asset && S.asset.id === a.id ? 'sel' : ''}" data-id="${a.id}" style="${f ? '' : 'padding-left:8px'}">${img}
         <span class="nm">${esc(a.name)}${v ? '' : ' <span class="dim">(building)</span>'}</span>
         ${a.status ? `<span class="st ${a.status}" title="${esc(STATUS[a.status] + ': ' + a.statusText)}"></span>` : ''}
-        ${v && (!a.status || a.status === 'approved') ? `<button class="iconbtn ok ${a.status === 'approved' ? 'on' : ''}" data-ok="${a.id}" title="${a.status === 'approved' ? 'Approved. Click to undo.' : 'Mark this version approved'}">&#10003;</button>` : ''}
+        ${v && (!a.status || a.status === 'approved' || a.status === 'delivered') ? `<button class="iconbtn ok ${a.status ? 'on' : ''}" data-ok="${a.id}" title="${a.status ? 'Approved. Click to undo.' : 'Approve this version: marks it ready for your agent to pick up'}">&#10003;</button>` : ''}
         <button class="iconbtn more" data-more="${a.id}" title="Rename, move or delete">${ic('more', 'style="stroke-width:3"')}</button></div>`;
     }
   }
@@ -558,7 +570,7 @@ $('#tree').addEventListener('click', (e) => {
   const more = e.target.closest('[data-more]');
   if (more) return assetDialog(more.dataset.more);
   const ok = e.target.closest('[data-ok]'), oa = ok && S.assets.find((x) => x.id === ok.dataset.ok);
-  if (oa) return setAssetFlag(oa, { approved: oa.status === 'approved' ? '' : oa.versions[oa.versions.length - 1].id });
+  if (oa) return setAssetFlag(oa, { approved: oa.status ? '' : oa.versions[oa.versions.length - 1].id });
   const f = e.target.closest('.folder');
   if (f) { S.closed[f.dataset.folder] = !S.closed[f.dataset.folder]; localStorage.setItem('beshy.closed', JSON.stringify(S.closed)); return renderTree(); }
   const r = e.target.closest('.arow');

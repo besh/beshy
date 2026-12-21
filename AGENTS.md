@@ -32,6 +32,19 @@ The highest-numbered version is the newest. Never edit files under `versions/`; 
 
 Model files can be `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Use forward slashes in JSON paths.
 
+## Approved models ("ready to go")
+
+When Dave approves a model in Beshy it becomes ready to pick up. This is the list to check before bringing art into a project.
+
+| Call | What it does |
+|---|---|
+| `GET /api/ready` | Approved assets not picked up yet: `id`, `name`, `project`, `folder`, `source` (the file it was imported from), `version`, `blend`, `glb`, `summary`, plus the `export` and `markDelivered` calls for it. `?project=<id>` limits it to one project; `?all=1` also lists ones already picked up. |
+| `POST /api/assets/<id>/delivered` `{"version", "by", "path"}` | Report that you brought that approved version into your project. `path` is where you put it. Beshy then shows it as picked up and drops it from `/api/ready`. |
+
+If Beshy is closed, `<workspace>\ready.json` holds the same list as of the last change (entries with `"delivered": null` are waiting).
+Only take the approved `version`; a newer, unapproved version may exist. If you overwrite the asset's `source` file with the approved model,
+pass that same path as `path` so a later project Sync does not re-import it as a new version.
+
 ## The two usual flows
 
 **Pick a model up for the game.** `GET /api/assets`, find the asset, take its newest version and call `export`

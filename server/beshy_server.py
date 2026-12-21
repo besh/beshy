@@ -374,8 +374,42 @@ def asset_status(a):
     if n or (rv.get("instruction") or "").strip():
         return "notes", ("%d note%s on %s not sent yet" % (n, "" if n == 1 else "s", new)) if n else "An instruction on %s is not sent yet" % new
     if a.get("approved") == new:
-        return "approved", "%s approved" % new
+        dl = a.get("delivered") or {}
+        if dl.get("version") == new:
+            return "delivered", "%s picked up by %s, %s" % (new, dl.get("by") or "an agent", time.strftime("%b %d, %H:%M", time.localtime(dl.get("time", 0))))
+        return "approved", "%s approved, waiting to be picked up" % new
     return "", ""
+
+
+def ready_list(project="", include_delivered=False):
+    """Approved assets, for agents that bring finished models into a project."""
+    names = {p["id"]: p["name"] for p in load_projects()}
+    out = []
+    for a in list_assets():
+        if a["status"] not in ("approved", "delivered") or (project and a.get("project") != project):
+            continue
+        if a["status"] == "delivered" and not include_delivered:
+            continue
+        v = a["versions"][-1]
+        d = version_dir(a["id"], v["id"])
+        out.append({"id": a["id"], "name": a["name"], "project": a.get("project") or "", "projectName": names.get(a.get("project") or "", ""),
+                    "folder": a.get("folder") or "", "source": a.get("source") or "", "version": v["id"],
+                    "approvedAt": a.get("approvedAt") or 0, "summary": v.get("summary") or "", "stats": v.get("stats") or {},
+                    "blend": os.path.join(d, "model.blend"), "glb": os.path.join(d, "model.glb"),
+                    "export": "POST /api/assets/%s/versions/%s/export" % (a["id"], v["id"]),
+                    "markDelivered": "POST /api/assets/%s/delivered" % a["id"],
+                    "delivered": a.get("delivered") if a["status"] == "delivered" else None})
+    return out
+
+
+def write_ready_manifest():
+    """ready.json in the workspace: the same list, readable when Beshy is closed."""
+    try:
+        write_json(os.path.join(WORK, "ready.json"),
+                   {"written": time.time(), "note": "Approved Beshy models. 'delivered' is null until an agent picks the model up. See AGENTS.md.",
+                    "ready": ready_list("", True)})
+    except Exception as e:
+        log("ready manifest:", e)
 
 
 def list_assets():
@@ -424,6 +458,7 @@ def finish_version(aid, vid, meta):
     meta["status"] = "ready"
     meta["created"] = time.time()
     write_json(os.path.join(d, "meta.json"), meta)
+    threading.Thread(target=write_ready_manifest, daemon=True).start()
     return meta
 
 
@@ -1402,7 +1437,7 @@ def public_state(force=False):
     b = find_blender(s.get("blender", ""))
     provs = detect_all(force)
     return {"settings": s, "blender": blender_info(b), "providers": provs, "tasks": TASKS,
-            "workspace": WORK, "jobs": [j.public(10 ** 9) for j in JOBS.values()
+            "workspace": WORK, "agentsDoc": os.path.join(ROOT, "AGENTS.md"), "port": PORT, "jobs": [j.public(10 ** 9) for j in JOBS.values()
                                         if j.status in ("queued", "preparing", "agent", "exporting")]}
 
 
@@ -1471,6 +1506,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(public_state())
             if p == "/api/assets":
                 return self.send_json({"assets": list_assets(), "projects": projects_public(), "scan": dict(SCAN)})
+            if p == "/api/ready":
+                return self.send_json({"ready": ready_list(q.get("project", ""), q.get("all") in ("1", "true")),
+                                       "manifest": os.path.join(WORK, "ready.json"), "docs": os.path.join(ROOT, "AGENTS.md")})
             if p == "/api/browse":
                 return self.send_json(browse(q.get("path", "")))
             m = re.fullmatch(r"/api/jobs/(\w+)", p)
@@ -1650,6 +1688,8 @@ class H(BaseHTTPRequestHandler):
             for k in ("seen", "approved"):
                 if k in b:
                     a[k] = str(b[k]) if re.fullmatch(r"V\d+", str(b[k])) else ""
+                    if k == "approved":
+                        a["approvedAt"] = time.time() if a[k] else 0
             if b.get("handoff") is None and "handoff" in b:
                 a.pop("handoff", None)
             for k in ("name", "folder", "project"):
@@ -1658,6 +1698,22 @@ class H(BaseHTTPRequestHandler):
             if isinstance(b.get("shots"), list):
                 a["shots"] = b["shots"][:40]
             write_json(os.path.join(ad, "asset.json"), a)
+            if "approved" in b:
+                write_ready_manifest()
+            return {"asset": load_asset(aid)}
+        if rest == "/delivered":
+            # An agent reports that it brought this approved version into its project.
+            a = read_json(os.path.join(ad, "asset.json"))
+            vid = str(b.get("version") or a.get("approved") or "")
+            if not vid or vid != a.get("approved"):
+                raise RuntimeError("Version %s is not the approved one (approved: %s)." % (vid or "?", a.get("approved") or "none"))
+            path = str(b.get("path") or "").strip()
+            a["delivered"] = {"version": vid, "by": str(b.get("by") or "an agent")[:60], "path": path, "time": time.time()}
+            src = a.get("source") or ""
+            if path and src and os.path.isfile(src) and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(src)):
+                a["sourceMtime"] = os.path.getmtime(src)   # the source file now holds this version; Sync must not re-import it
+            write_json(os.path.join(ad, "asset.json"), a)
+            write_ready_manifest()
             return {"asset": load_asset(aid)}
         if rest == "/delete":
             shutil.rmtree(ad, ignore_errors=True)
