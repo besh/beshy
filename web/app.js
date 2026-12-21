@@ -35,7 +35,7 @@ const ic = (n, extra = '') => `<svg class="ic" viewBox="0 0 24 24" ${extra}><pat
 const S = {
   state: null, assets: [], asset: null, vid: null, mode: 'lit', tool: 'orbit',
   notes: [], preserve: [], instruction: '', active: null, jobs: [], ai: {}, takes: 1, center: 'review',
-  compare: false, cmpVid: null, search: '', stage: 'review',
+  compare: false, cmpVid: null, search: '', stage: 'review', projects: [], scan: {}, project: localStorage.getItem('beshy.project') || '', scanSeen: true,
   recipe: Object.assign({
     retopo: { goal: 'reduce', target: '', keepUV: true },
     uv: { method: 'auto', layout: 'atlas', margin: '8' },
@@ -396,15 +396,97 @@ function saveReviewSoon() {
 
 // ------------------------------------------------------------------ assets
 async function refreshAssets() {
-  S.assets = (await api('/api/assets')).assets;
+  const j = await api('/api/assets');
+  S.assets = j.assets; S.projects = j.projects || []; S.scan = j.scan || {};
   if (S.asset) S.asset = S.assets.find((a) => a.id === S.asset.id) || null;
+  renderProjects();
   renderTree();
 }
+// ------------------------------------------------------------------ projects
+const curProject = () => (S.project && S.project !== '-' && S.projects.some((p) => p.id === S.project) ? S.project : '');
+let scanTimer = null;
+function renderProjects() {
+  const sel = $('#projSel');
+  if (S.project && S.project !== '-' && !S.projects.some((p) => p.id === S.project)) S.project = '';
+  const loose = S.assets.filter((a) => !a.project).length;
+  sel.innerHTML = `<option value="">All projects (${S.assets.length})</option>`
+    + S.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${p.count})</option>`).join('')
+    + (S.projects.length && loose ? `<option value="-">No project (${loose})</option>` : '')
+    + `<option disabled>──────────</option><option value="+new">New project...</option>`
+    + (curProject() ? `<option value="+del">Remove this project...</option>` : '');
+  sel.value = S.project || '';
+  const p = S.projects.find((x) => x.id === S.project), sc = S.scan || {};
+  $('#btnProjSync').hidden = !(p && p.root) || !!sc.running;
+  const bar = $('#scanBar'), pn = (S.projects.find((x) => x.id === sc.project) || {}).name || 'project';
+  if (sc.running) {
+    bar.hidden = false;
+    bar.innerHTML = `<a id="scanCancel">Cancel</a>Importing ${esc(pn)}: ${sc.done} of ${sc.total || '...'}<div class="cur">${esc(sc.current || 'Looking for model files...')}</div><div class="bar"><i style="width:${sc.total ? Math.round(100 * sc.done / sc.total) : 0}%"></i></div>`;
+    $('#scanCancel').onclick = () => api('/api/projects/cancel', {}).catch(fail);
+    if (!scanTimer) scanTimer = setInterval(() => refreshAssets().catch(() => {}), 3000);
+  } else {
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+    const errs = sc.errors || [];
+    if (sc.finished && !S.scanSeen) {
+      S.scanSeen = true;
+      bar.hidden = false;
+      bar.innerHTML = `<a id="scanClose">Close</a>${esc(pn)}: ${sc.added} imported, ${sc.updated} updated${errs.length ? `, ${errs.length} failed` : ''}.`
+        + errs.map((e) => `<div class="cur" title="${esc(e.error)}">${esc(e.file.split(/[\\/]/).pop())}: ${esc(e.error.split('\n').pop())}</div>`).join('');
+      $('#scanClose').onclick = () => { bar.hidden = true; };
+    }
+  }
+}
+$('#projSel').addEventListener('change', async (e) => {
+  const v = e.target.value;
+  if (v === '+new') { e.target.value = S.project || ''; return projectDialog(); }
+  if (v === '+del') {
+    e.target.value = S.project || '';
+    const p = S.projects.find((x) => x.id === S.project);
+    if (!p) return;
+    const all = confirm(`Remove the project "${p.name}"?\n\nOK also deletes its ${p.count} asset${p.count === 1 ? '' : 's'} from Beshy.\nCancel keeps them (you will be asked once more).`);
+    if (!all && !confirm(`Remove the project "${p.name}" but keep its assets in the library?`)) return;
+    try { await api(`/api/projects/${p.id}/delete`, { assets: all }); S.project = ''; localStorage.setItem('beshy.project', ''); await refreshAssets(); } catch (err) { fail(err); }
+    return;
+  }
+  S.project = v; localStorage.setItem('beshy.project', v); renderProjects(); renderTree();
+});
+$('#btnProjSync').onclick = async () => { try { S.scanSeen = false; await api(`/api/projects/${S.project}/sync`, {}); await refreshAssets(); } catch (e) { fail(e); } };
+async function projectDialog() {
+  let cur = null, name = '', blendOnly = false;
+  const go = async (p) => { try { cur = await api('/api/browse?path=' + encodeURIComponent(p)); draw(); } catch (e) { fail(e); } };
+  const draw = () => {
+    const m = modal(`<div class="dhead" data-narrow>${ic('folder')} New project</div><div class="dsub">A project groups assets. Point it at a folder and Beshy imports every model file under it, keeping the sub-folders. Your files are never modified; Sync later picks up new and changed files.</div>
+      <div class="dbody"><label class="field"><span>Name</span><input id="pName" value="${esc(name)}" spellcheck="false" placeholder="My game"></label>
+      <div class="field"><span>Folder to import from (optional)</span></div>
+      <div class="row" style="margin-bottom:8px"><button class="btn small" id="pUp" ${cur.parent === null ? 'disabled' : ''}>${ic('up')}</button>
+        <input class="in" id="pPath" value="${esc(cur.path)}" placeholder="No folder: start with an empty project" spellcheck="false"></div>
+      <div class="browser" style="height:220px">${cur.dirs.map((d) => `<div class="brow" data-dir="${esc(d.path)}">${ic('folder')}${esc(d.name)}</div>`).join('') || '<div class="empty">No sub-folders here.</div>'}</div>
+      <label class="row" style="margin-top:10px;gap:8px"><input type="checkbox" id="pBlend" ${blendOnly ? 'checked' : ''}> Blender files only (skip .fbx, .glb and other exports)</label></div>
+      <div class="dfoot"><span class="dim">${cur.path ? 'Imports everything under: ' + esc(cur.path) : 'Empty project'}</span><div class="grow"></div>
+        <button class="btn" id="pCancel">Cancel</button><button class="btn primary" id="pGo">Create</button></div>`, { sticky: true });
+    const keep = () => { name = $('#pName', m).value; blendOnly = $('#pBlend', m).checked; };
+    $('#pUp', m).onclick = () => { keep(); go(cur.parent); };
+    $('#pPath', m).onkeydown = (e) => { if (e.key === 'Enter') { keep(); go(e.target.value.trim()); } };
+    $('#pCancel', m).onclick = closeModal;
+    $('.browser', m).onclick = (e) => { const d = e.target.closest('[data-dir]'); if (d) { keep(); go(d.dataset.dir); } };
+    $('#pGo', m).onclick = async () => {
+      keep();
+      const root = $('#pPath', m).value.trim();
+      const nm = name.trim() || root.split(/[\\/]/).filter(Boolean).pop() || '';
+      try {
+        const j = await api('/api/projects', { name: nm, root, exts: blendOnly ? ['.blend'] : [] });
+        S.project = j.project; localStorage.setItem('beshy.project', j.project); S.scanSeen = false;
+        closeModal(); await refreshAssets();
+      } catch (e) { fail(e); }
+    };
+  };
+  await go('');
+}
+
 const fileUrl = (aid, vid, f, t) => `/files/${aid}/versions/${vid}/${f}?t=${t || 0}`;
 function renderTree() {
   if (S.leftTab === 'shots') return renderShots();
   const q = S.search.toLowerCase();
-  const list = S.assets.filter((a) => !q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q));
+  const list = S.assets.filter((a) => (!S.project || (S.project === '-' ? !a.project : a.project === S.project)) && (!q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q)));
   const folders = {};
   for (const a of list) (folders[a.folder || ''] ||= []).push(a);
   let h = '';
@@ -1203,7 +1285,7 @@ vp.addEventListener('drop', async (e) => {
     if (model) {
       if (model.size > 140e6) return toast('That file is too large to drop. Use Import and pick it from its folder.', true);
       toast(`Importing ${model.name}...`);
-      const j = await api('/api/assets/upload', { filename: model.name, data: await readFile(model), folder: S.asset ? S.asset.folder : '' });
+      const j = await api('/api/assets/upload', { filename: model.name, data: await readFile(model), folder: S.asset ? S.asset.folder : '', project: curProject() });
       await refreshAssets(); await selectAsset(j.asset.id);
     } else await addRefFiles(files);
   } catch (err) { fail(err); }
@@ -1301,7 +1383,7 @@ async function sendSketch() {
   skStash();
   if (!SK.prompt.trim() && !Object.keys(skStore).length) return toast('Draw a sketch or describe what to build first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), ai: aiPayload('sketch') });
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: curProject(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), ai: aiPayload('sketch') });
   toast('Building. This usually takes several minutes.');
   await refreshAssets();
   watchJob(j.job);
@@ -1424,7 +1506,7 @@ async function importDialog() {
       sel.name = $('#bName', m).value.trim() || sel.name; sel.folder = $('#bFolder', m).value.trim();
       busy = true; draw();
       try {
-        const j = await api('/api/assets/import', { path: sel.path, name: sel.name, folder: sel.folder });
+        const j = await api('/api/assets/import', { path: sel.path, name: sel.name, folder: sel.folder, project: curProject() });
         closeModal(); await refreshAssets(); await selectAsset(j.asset.id);
       } catch (e) { busy = false; draw(); fail(e); }
     };
@@ -1439,13 +1521,14 @@ function assetDialog(id) {
   const m = modal(`<div class="dhead" data-narrow>${esc(a.name)}</div><div class="dbody">
     <label class="field"><span>Name</span><input id="aName" value="${esc(a.name)}" spellcheck="false"></label>
     <label class="field"><span>Folder</span><input id="aFolder" list="af" value="${esc(a.folder || '')}" spellcheck="false"><datalist id="af">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
+    ${S.projects.length ? `<label class="field"><span>Project</span><select id="aProj" class="sel"><option value="">No project</option>${S.projects.map((p) => `<option value="${esc(p.id)}" ${a.project === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
     <div class="dim" style="font-size:12.5px">${a.versions.length} version${a.versions.length === 1 ? '' : 's'}${a.source && a.source !== 'sketch' ? ' · imported from ' + esc(a.source) : ''}</div></div>
     <div class="dfoot"><button class="btn danger" id="aDel">Delete asset</button><button class="btn" id="aShow">Show files</button><div class="grow"></div>
     <button class="btn" id="aCancel">Cancel</button><button class="btn primary" id="aSave">Save</button></div>`);
   $('#aCancel', m).onclick = closeModal;
   $('#aShow', m).onclick = () => { const v = a.versions[a.versions.length - 1]; if (v) api(`/api/assets/${a.id}/versions/${v.id}/reveal`, {}).catch(fail); };
   $('#aSave', m).onclick = async () => {
-    try { await api(`/api/assets/${a.id}/update`, { name: $('#aName', m).value.trim() || a.name, folder: $('#aFolder', m).value.trim() }); closeModal(); await refreshAssets(); renderCrumb(); } catch (e) { fail(e); }
+    try { await api(`/api/assets/${a.id}/update`, { name: $('#aName', m).value.trim() || a.name, folder: $('#aFolder', m).value.trim(), project: $('#aProj', m) ? $('#aProj', m).value : (a.project || '') }); closeModal(); await refreshAssets(); renderCrumb(); } catch (e) { fail(e); }
   };
   $('#aDel', m).onclick = async () => {
     if (!confirm(`Delete "${a.name}" and all ${a.versions.length} of its versions from Beshy? The file you imported is not touched.`)) return;

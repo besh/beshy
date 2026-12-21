@@ -360,7 +360,7 @@ def list_assets():
     return out
 
 
-def new_asset(name, folder="", source=""):
+def new_asset(name, folder="", source="", project=""):
     base = slug(name)
     aid = base
     i = 2
@@ -370,7 +370,9 @@ def new_asset(name, folder="", source=""):
     os.makedirs(os.path.join(ASSETS, aid, "versions"))
     os.makedirs(os.path.join(ASSETS, aid, "refs"))
     write_json(os.path.join(ASSETS, aid, "asset.json"),
-               {"id": aid, "name": name, "folder": folder, "source": source, "created": time.time()})
+               {"id": aid, "name": name, "folder": folder, "source": source, "created": time.time(),
+                "project": project or "",
+                "sourceMtime": os.path.getmtime(source) if source and os.path.isfile(source) else 0})
     return aid
 
 
@@ -394,10 +396,10 @@ def finish_version(aid, vid, meta):
     return meta
 
 
-def import_asset(path, name, folder):
+def import_asset(path, name, folder, project=""):
     if not os.path.isfile(path) or not path.lower().endswith(MODEL_EXT):
         raise RuntimeError("Not a supported model file: " + path)
-    aid = new_asset(name or os.path.splitext(os.path.basename(path))[0], folder, path)
+    aid = new_asset(name or os.path.splitext(os.path.basename(path))[0], folder, path, project)
     try:
         d = version_dir(aid, "V01")
         os.makedirs(d)
@@ -407,6 +409,21 @@ def import_asset(path, name, folder):
         shutil.rmtree(asset_dir(aid), ignore_errors=True)
         raise
     return load_asset(aid)
+
+
+def add_version_file(aid, src, meta):
+    """Converts a model file into the next version of an asset."""
+    with LOCK:
+        nv = next_version_id(aid)
+        nd = version_dir(aid, nv)
+        os.makedirs(nd)
+    try:
+        blender_run(None, "import", {"src": src, "out": os.path.join(nd, "model.blend")})
+        finish_version(aid, nv, meta)
+    except Exception:
+        shutil.rmtree(nd, ignore_errors=True)
+        raise
+    return nv
 
 
 def save_data_url(data_url, path):
@@ -1261,6 +1278,94 @@ def browse(path):
     return {"path": path, "parent": "" if parent == path else parent, "dirs": dirs, "files": files}
 
 
+# ------------------------------------------------------------------ projects
+# A project groups assets and can point at a folder on disk. Syncing a project imports every model
+# file under that folder (sub-folders become Beshy folders) and adds a new version when a file changed.
+PROJECTS = os.path.join(WORK, "projects.json")
+SCAN = {"running": False}
+SKIP_DIRS = {"intermediate", "saved", "binaries", "deriveddatacache", "node_modules", "__pycache__"}
+
+
+def load_projects():
+    return read_json(PROJECTS, []) or []
+
+
+def get_project(pid):
+    for p in load_projects():
+        if p.get("id") == pid:
+            return p
+    raise RuntimeError("no such project")
+
+
+def scan_models(root, exts):
+    out, work = [], os.path.normcase(os.path.abspath(WORK))
+    for dp, dn, fn in os.walk(root):
+        dn[:] = sorted(d for d in dn if not d.startswith((".", "$")) and d.lower() not in SKIP_DIRS
+                       and os.path.normcase(os.path.abspath(os.path.join(dp, d))) != work)
+        for f in sorted(fn):
+            if f.lower().endswith(exts):
+                out.append(os.path.join(dp, f))
+    return out
+
+
+def sync_project(pid):
+    p = get_project(pid)
+    root = p.get("root") or ""
+    exts = tuple(e for e in (p.get("exts") or MODEL_EXT) if e in MODEL_EXT) or MODEL_EXT
+    try:
+        files = scan_models(root, exts)
+        known = {os.path.normcase(os.path.abspath(a["source"])): a for a in list_assets()
+                 if a.get("project") == pid and a.get("source") and a["source"] != "sketch"}
+        SCAN.update(total=len(files), done=0, added=0, updated=0, current="", errors=[])
+        for f in files:
+            if SCAN.get("cancel"):
+                break
+            SCAN["current"] = os.path.basename(f)
+            try:
+                a = known.get(os.path.normcase(os.path.abspath(f)))
+                mt = os.path.getmtime(f)
+                if not a:
+                    rel = os.path.relpath(os.path.dirname(f), root).replace("\\", "/")
+                    import_asset(f, "", "" if rel == "." else rel, pid)
+                    SCAN["added"] += 1
+                elif mt > float(a.get("sourceMtime") or 0) + 1:
+                    add_version_file(a["id"], f, {"kind": "import", "title": "Updated from its file",
+                                                  "summary": "The source file changed on disk: " + f})
+                    aj = os.path.join(asset_dir(a["id"]), "asset.json")
+                    d = read_json(aj)
+                    d["sourceMtime"] = mt
+                    write_json(aj, d)
+                    SCAN["updated"] += 1
+            except Exception as e:
+                log("project sync:", f, e)
+                SCAN["errors"].append({"file": f, "error": short(str(e), 400)})
+            SCAN["done"] += 1
+    finally:
+        SCAN["running"] = False
+        SCAN["current"] = ""
+        SCAN["finished"] = time.time()
+        SCAN.pop("cancel", None)
+
+
+def start_sync(pid):
+    p = get_project(pid)
+    if not p.get("root") or not os.path.isdir(p["root"]):
+        raise RuntimeError("This project has no folder to import from.")
+    with LOCK:
+        if SCAN.get("running"):
+            raise RuntimeError("Another project is still importing. Wait for it to finish.")
+        SCAN.clear()
+        SCAN.update(running=True, project=pid, total=0, done=0, added=0, updated=0, current="", errors=[])
+    threading.Thread(target=sync_project, args=(pid,), daemon=True).start()
+
+
+def projects_public():
+    counts = {}
+    for a in list_assets():
+        counts[a.get("project") or ""] = counts.get(a.get("project") or "", 0) + 1
+    return [dict(p, count=counts.get(p["id"], 0)) for p in load_projects()]
+
+
 def public_state(force=False):
     s = load_settings()
     b = find_blender(s.get("blender", ""))
@@ -1334,7 +1439,7 @@ class H(BaseHTTPRequestHandler):
             if p == "/api/state":
                 return self.send_json(public_state())
             if p == "/api/assets":
-                return self.send_json({"assets": list_assets()})
+                return self.send_json({"assets": list_assets(), "projects": projects_public(), "scan": dict(SCAN)})
             if p == "/api/browse":
                 return self.send_json(browse(q.get("path", "")))
             m = re.fullmatch(r"/api/jobs/(\w+)", p)
@@ -1395,11 +1500,56 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/clientlog":
             log("client:", short(b.get("msg", ""), 800))
             return {"ok": True}
+        if p == "/api/projects":
+            name = str(b.get("name") or "").strip()[:60]
+            root = str(b.get("root") or "").strip()
+            if not name:
+                raise RuntimeError("Give the project a name.")
+            if root and not os.path.isdir(root):
+                raise RuntimeError("That folder does not exist: " + root)
+            with LOCK:
+                ps = load_projects()
+                pid, i = slug(name), 2
+                while any(x["id"] == pid for x in ps):
+                    pid = "%s-%d" % (slug(name), i)
+                    i += 1
+                ps.append({"id": pid, "name": name, "root": os.path.abspath(root) if root else "",
+                           "exts": [e for e in (b.get("exts") or []) if e in MODEL_EXT], "created": time.time()})
+                write_json(PROJECTS, ps)
+            if root and b.get("sync", True):
+                start_sync(pid)
+            return {"project": pid, "projects": projects_public(), "scan": dict(SCAN)}
+        if p == "/api/projects/cancel":
+            if SCAN.get("running"):
+                SCAN["cancel"] = True
+            return {"ok": True}
+        m = re.fullmatch(r"/api/projects/([a-z0-9\-]+)/(sync|delete)", p)
+        if m:
+            pid = m.group(1)
+            if m.group(2) == "sync":
+                start_sync(pid)
+                return {"scan": dict(SCAN)}
+            get_project(pid)
+            if SCAN.get("running") and SCAN.get("project") == pid:
+                raise RuntimeError("This project is still importing. Cancel that first.")
+            n = 0
+            for a in list_assets():
+                if a.get("project") == pid:
+                    if b.get("assets"):
+                        shutil.rmtree(asset_dir(a["id"]), ignore_errors=True)
+                    else:
+                        d = read_json(os.path.join(asset_dir(a["id"]), "asset.json"))
+                        d["project"] = ""
+                        write_json(os.path.join(asset_dir(a["id"]), "asset.json"), d)
+                    n += 1
+            with LOCK:
+                write_json(PROJECTS, [x for x in load_projects() if x["id"] != pid])
+            return {"ok": True, "assets": n}
         if p == "/api/assets/import":
             s = load_settings()
             s["lastBrowse"] = os.path.dirname(b["path"])
             save_settings(s)
-            return {"asset": import_asset(b["path"], b.get("name", ""), b.get("folder", ""))}
+            return {"asset": import_asset(b["path"], b.get("name", ""), b.get("folder", ""), str(b.get("project") or ""))}
         if p == "/api/assets/upload":
             fn = os.path.basename(str(b.get("filename") or "model.glb"))
             if not fn.lower().endswith(MODEL_EXT):
@@ -1410,7 +1560,7 @@ class H(BaseHTTPRequestHandler):
                 data = str(b.get("data") or "")
                 with open(os.path.join(up, fn), "wb") as f:
                     f.write(base64.b64decode(data.split(",", 1)[1] if data.startswith("data:") else data))
-                a = import_asset(os.path.join(up, fn), b.get("name") or os.path.splitext(fn)[0], b.get("folder", ""))
+                a = import_asset(os.path.join(up, fn), b.get("name") or os.path.splitext(fn)[0], b.get("folder", ""), str(b.get("project") or ""))
                 meta = read_json(os.path.join(asset_dir(a["id"]), "asset.json"))
                 meta["source"] = "dropped file " + fn
                 write_json(os.path.join(asset_dir(a["id"]), "asset.json"), meta)
@@ -1426,7 +1576,7 @@ class H(BaseHTTPRequestHandler):
             return {"ok": True}
         if p == "/api/assets/sketch":
             name = (b.get("name") or "").strip() or "New model"
-            aid = new_asset(name, b.get("folder", ""), "sketch")
+            aid = new_asset(name, b.get("folder", ""), "sketch", str(b.get("project") or ""))
             try:
                 if b.get("sketch"):
                     add_ref(aid, b["sketch"])
@@ -1466,7 +1616,7 @@ class H(BaseHTTPRequestHandler):
             raise RuntimeError("no such asset")
         if rest == "/update":
             a = read_json(os.path.join(ad, "asset.json"))
-            for k in ("name", "folder"):
+            for k in ("name", "folder", "project"):
                 if k in b:
                     a[k] = str(b[k]).strip()
             if isinstance(b.get("shots"), list):
@@ -1491,18 +1641,9 @@ class H(BaseHTTPRequestHandler):
             src = os.path.abspath(str(b.get("path") or ""))
             if not os.path.isfile(src) or not src.lower().endswith(MODEL_EXT):
                 raise RuntimeError("path must be an existing model file (%s)." % ", ".join(MODEL_EXT))
-            with LOCK:
-                nv = next_version_id(aid)
-                nd = version_dir(aid, nv)
-                os.makedirs(nd)
-            try:
-                blender_run(None, "import", {"src": src, "out": os.path.join(nd, "model.blend")})
-                finish_version(aid, nv, {"kind": "agent", "base": str(b.get("base") or ""), "source": src,
-                                         "title": "Returned by " + (str(b.get("by") or "an outside agent"))[:60],
-                                         "summary": str(b.get("summary") or "").strip()[:6000]})
-            except Exception:
-                shutil.rmtree(nd, ignore_errors=True)
-                raise
+            nv = add_version_file(aid, src, {"kind": "agent", "base": str(b.get("base") or ""), "source": src,
+                                             "title": "Returned by " + (str(b.get("by") or "an outside agent"))[:60],
+                                             "summary": str(b.get("summary") or "").strip()[:6000]})
             return {"asset": load_asset(aid), "version": nv}
         if rest == "/handoff":
             # Same brief a Beshy agent would get, written to a folder for an agent that lives somewhere else (T3, a terminal).
@@ -1685,7 +1826,7 @@ def idle_watch(httpd):
     while True:
         time.sleep(15)
         busy = any(j.status in ("queued", "preparing", "agent", "exporting") for j in JOBS.values())
-        if not busy and time.time() - LAST_PING > 120:
+        if not busy and not SCAN.get("running") and time.time() - LAST_PING > 120:
             log("idle, exiting")
             httpd.shutdown()
             return

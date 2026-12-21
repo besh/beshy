@@ -71,6 +71,9 @@ Claude Code or Codex installed and signed in.
   new paint job.
 - **Versions** keep every step. Compare any two as an overlay or a side-by-side wipe.
   Click a version's menu to export it, open it, reload it after hand edits, or delete it.
+- **Projects** (the picker above the asset list) group assets. Point a new project at a folder and Beshy
+  imports every model file under it, keeping the sub-folders; **Sync** later brings in new files and adds
+  a version for any file that changed on disk.
 - **Shots** save camera positions so every version can be judged from the same angle.
 - **Reference**: drop or paste concept art. The AI sees it, and you can overlay it on the viewport.
 - **Sketch**: draw or load a sketch, describe it, set corner roundness, detail and palette,

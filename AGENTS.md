@@ -25,6 +25,7 @@ The highest-numbered version is the newest. Never edit files under `versions/`; 
 |---|---|
 | `GET /api/assets` | Every asset with its versions (id, kind, summary, stats). |
 | `POST /api/assets/import` `{"path", "name", "folder"}` | Add a model file as a new asset (V01) for Dave to review. |
+| `POST /api/projects` `{"name", "root", "exts"}` | Create a project and import every model file under `root` (`exts: [".blend"]` limits the types). `POST /api/projects/<id>/sync` `{}` re-scans it. Progress is in `scan` of `GET /api/assets`. |
 | `POST /api/assets/<id>/versions/add` `{"path", "base", "by", "summary"}` | Register a model file as the next version of an asset. Use this to return work. |
 | `POST /api/assets/<id>/versions/<V>/export` `{"format", "dir", "name", "overwrite", "lods"}` | Write `fbx`, `glb`, `obj`, `stl`, `blend` or a turntable `mp4` into a folder. `lods: [50, 25, 12]` adds `_LOD1..3` files. |
 | `POST /api/assets/<id>/versions/<V>/check` `{}` | Mesh health report (stray geometry, flipped faces, duplicates, missing UVs). |

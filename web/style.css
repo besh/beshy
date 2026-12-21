@@ -58,6 +58,13 @@ svg.ic { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none
 select, .sel { cursor: pointer; }
 select option { background: #1e1f22; }
 
+.proj { display: flex; gap: 6px; padding: 0 10px 8px; }
+.proj select { flex: 1; min-width: 0; }
+.scanbar { margin: 0 10px 8px; padding: 7px 9px; border: 1px solid var(--line, #2c2e33); border-radius: 8px; font-size: 12.5px; color: var(--dim); }
+.scanbar .bar { height: 4px; border-radius: 2px; background: var(--panel2); margin-top: 6px; overflow: hidden; }
+.scanbar .bar i { display: block; height: 100%; background: var(--acc); }
+.scanbar a { color: var(--acc); cursor: pointer; float: right; }
+.scanbar .cur { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree { overflow-y: auto; padding: 0 6px 8px; flex: 1; }
 .folder { display: flex; align-items: center; gap: 7px; padding: 5px 6px; color: var(--dim); cursor: pointer; border-radius: 6px; }
 .folder:hover { color: var(--text); }
