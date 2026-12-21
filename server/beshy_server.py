@@ -518,8 +518,11 @@ JOBS = {}
 
 
 class Job:
-    def __init__(self, kind, aid, vid, title):
-        self.id = uuid.uuid4().hex[:10]
+    def __init__(self, kind, aid, vid, title, jid=None):
+        self.id = jid or uuid.uuid4().hex[:10]
+        self.session = ""           # the agent CLI's own session id, so an interrupted job can be resumed
+        self.provider_id = ""
+        self.before = ""            # hash of model.blend before the agent touched it
         self.kind, self.aid, self.vid, self.title = kind, aid, vid, title
         self.status = "queued"      # queued preparing agent exporting done error cancelled
         self.phase = "Starting"
@@ -534,6 +537,17 @@ class Job:
         self.result = None
         self.payload = None
         JOBS[self.id] = self
+
+    def save(self):
+        """Writes job.json beside the work, so a job survives Beshy stopping (see recover_jobs)."""
+        try:
+            if self.dir and os.path.isdir(self.dir):
+                write_json(os.path.join(self.dir, "job.json"),
+                           {"id": self.id, "kind": self.kind, "asset": self.aid, "version": self.vid, "title": self.title,
+                            "status": self.status, "provider": self.provider_id, "model": self.model, "effort": self.effort,
+                            "session": self.session, "before": self.before, "started": self.started})
+        except Exception as e:
+            log("job save:", self.id, e)
 
     def preview(self):
         """Newest check render the agent has made, so the UI can show work in progress."""
@@ -617,6 +631,8 @@ def parse_claude_line(job, line, state):
     except Exception:
         return
     t = ev.get("type")
+    if ev.get("session_id") and not state.get("session"):
+        state["session"] = ev["session_id"]
     if t == "assistant":
         for c in (ev.get("message") or {}).get("content", []) or []:
             if c.get("type") == "text":
@@ -642,6 +658,8 @@ def parse_codex_line(job, line, state):
     except Exception:
         return
     t = ev.get("type") or ""
+    if t == "thread.started" and ev.get("thread_id"):
+        state["session"] = ev["thread_id"]
     item = ev.get("item") or {}
     it = item.get("type") or item.get("item_type") or ""
     if t in ("item.completed", "item.started"):
@@ -668,18 +686,32 @@ AGENT_PROMPT = ("You are the modelling agent inside Beshy, a Blender-powered 3D 
                 "Do not ask questions; nobody can answer. Work only inside the current folder.")
 
 
-def run_agent(job, cwd, provider, model, effort):
+RESUME_PROMPT = ("Beshy was restarted while you were working, so your last command may have been cut off. You are in the same "
+                 "folder with the same BRIEF.md. First check what state things are in: the last script you ran may not have "
+                 "finished, and if model.blend will not open, model.blend1 is the previous save. Then carry on from where you "
+                 "stopped and finish the brief completely, including SUMMARY.md. Do not start over unless the files are unusable.")
+RESTART_PROMPT = (AGENT_PROMPT + " An earlier run in this folder was interrupted part-way. Its scripts, check renders and a "
+                  "possibly half-edited model.blend are still here (model.blend1 is the save before the last one). Look at what "
+                  "it left, keep whatever is sound, and finish the brief completely.")
+
+
+def run_agent(job, cwd, provider, model, effort, resume=False):
     state = {}
+    cont = resume and bool(job.session)       # continue the agent's own saved session, with its full context
+    first = RESUME_PROMPT if cont else (RESTART_PROMPT if resume else AGENT_PROMPT)
     if provider["id"] == "claude":
-        cmd = [provider["path"], "-p", AGENT_PROMPT, "--model", model, "--effort", effort,
+        cmd = [provider["path"], "-p", first] + (["--resume", job.session] if cont else []) + [
+               "--model", model, "--effort", effort,
                "--output-format", "stream-json", "--verbose", "--permission-mode", "bypassPermissions",
                "--strict-mcp-config", "--setting-sources", "user"]
         parse, stdin_text = parse_claude_line, None
     else:
-        cmd = [provider["path"], "exec", "--json", "--skip-git-repo-check", "--ephemeral",
-               "--dangerously-bypass-approvals-and-sandbox", "-C", cwd, "-m", model,
+        # Sessions are kept on disk (no --ephemeral) so an interrupted job can be resumed.
+        cmd = [provider["path"], "exec"] + (["resume", job.session] if cont else []) + [
+               "--json", "--skip-git-repo-check",
+               "--dangerously-bypass-approvals-and-sandbox"] + ([] if cont else ["-C", cwd]) + ["-m", model,
                "-c", 'model_reasoning_effort="%s"' % effort, "-"]
-        parse, stdin_text = parse_codex_line, AGENT_PROMPT
+        parse, stdin_text = parse_codex_line, first
     log("agent", job.id, " ".join(cmd[:1] + cmd[1:2]), model, effort)
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
@@ -710,11 +742,15 @@ def run_agent(job, cwd, provider, model, effort):
             time.sleep(0.5)
 
     threading.Thread(target=watchdog, daemon=True).start()
-    with open(os.path.join(cwd, "agent_stream.jsonl"), "w", encoding="utf8") as raw:
+    with open(os.path.join(cwd, "agent_stream.jsonl"), "a" if resume else "w", encoding="utf8") as raw:
         for line in proc.stdout:
             raw.write(line)
+            raw.flush()
             if line.strip():
                 parse(job, line, state)
+                if state.get("session") and state["session"] != job.session:
+                    job.session = state["session"]
+                    job.save()
     proc.wait()
     job.proc = None
     if job.cancel:
@@ -1202,7 +1238,7 @@ def read_critique(d):
     return out
 
 
-def job_thread(job, payload):
+def job_thread(job, payload, resume=False):
     d = job.dir
     ok = False
     try:
@@ -1221,10 +1257,14 @@ def job_thread(job, payload):
         blender = blender_path()
         ver = blender_info(blender)["version"]
         provider, model, effort = resolve_task(job.kind, payload.get("ai"))
-        job.provider, job.model, job.effort = provider["name"], model, effort
+        job.provider, job.model, job.effort, job.provider_id = provider["name"], model, effort, provider["id"]
         os.makedirs(d, exist_ok=True)
         blend = os.path.join(d, "model.blend")
-        if job.kind == "sketch":
+        resume = resume and os.path.isfile(blend) and os.path.isfile(os.path.join(d, "BRIEF.md"))
+        if resume:
+            job.say("sys", "Beshy stopped while this job was running. Picking it back up%s."
+                    % (" in the same AI session" if job.session else " from the files it left"))
+        elif job.kind == "sketch":
             blender_run(None, "import", {"src": "", "out": blend})
             write_sketch_brief(d, asset, payload, blender, ver)
         elif job.kind == "critique":
@@ -1236,11 +1276,22 @@ def job_thread(job, payload):
             write_revise_brief(d, asset, base, payload, blender, ver, job.kind)
             # kept so the same brief can be run again later as another take
             write_json(os.path.join(d, "request.json"), {k: v for k, v in payload.items() if k not in ("ai", "variant")})
-        before = sha(blend)
+        before = job.before if resume else sha(blend)
+        job.before = before
         job.status = "agent"
         job.phase = "%s is working in Blender" % provider["name"]
         job.say("sys", "%s - %s, %s effort" % (provider["via"], model, effort))
-        result = run_agent(job, d, provider, model, effort)
+        job.save()
+        t0 = time.time()
+        try:
+            result = run_agent(job, d, provider, model, effort, resume)
+        except RuntimeError:
+            if not (resume and job.session and not job.cancel and time.time() - t0 < 90):
+                raise
+            # The saved session would not reopen; carry on from the files instead.
+            job.say("sys", "The AI session could not be reopened, so a new one is continuing from the files.")
+            job.session = ""
+            result = run_agent(job, d, provider, model, effort, True)
         if job.kind == "critique":
             job.result = {"notes": read_critique(d), "base": payload["base"]}
             sp = os.path.join(d, "SUMMARY.md")
@@ -1283,6 +1334,11 @@ def job_thread(job, payload):
         log("job failed", job.id, traceback.format_exc())
     finally:
         job.ended = time.time()
+        for fn in ("job.json", "job_payload.json"):     # finished either way: nothing left to recover
+            try:
+                os.remove(os.path.join(d, fn))
+            except OSError:
+                pass
         if not ok and os.path.isdir(d) and job.kind != "critique":
             # keep the evidence, but out of the version list
             try:
@@ -1313,8 +1369,39 @@ def start_job(kind, aid, payload, title):
             job.dir = version_dir(aid, vid)
         os.makedirs(job.dir, exist_ok=True)
         job.payload = payload
+        write_json(os.path.join(job.dir, "job_payload.json"), payload)
+        job.save()
     threading.Thread(target=job_thread, args=(job, payload), daemon=True).start()
     return job
+
+
+def recover_jobs():
+    """Called at start-up. Jobs that were queued or running when Beshy last stopped are put back:
+    queued ones start normally, running ones resume in the same folder (and the same AI session when there is one)."""
+    found = []
+    for aid in os.listdir(ASSETS):
+        for sub_ in ("versions", "critiques"):
+            root = os.path.join(ASSETS, aid, sub_)
+            if not os.path.isdir(root):
+                continue
+            for name in os.listdir(root):
+                d = os.path.join(root, name)
+                j = read_json(os.path.join(d, "job.json"))
+                if j and j.get("status") in ("queued", "preparing", "agent", "exporting") and j.get("id") not in JOBS:
+                    found.append((j.get("started") or 0, d, j))
+    for _, d, j in sorted(found, key=lambda x: x[0]):
+        try:
+            payload = read_json(os.path.join(d, "job_payload.json"), {}) or {}
+            if j.get("provider"):
+                payload["ai"] = {"provider": j["provider"], "model": j.get("model") or "", "effort": j.get("effort") or ""}
+            job = Job(j["kind"], j["asset"], j["version"], j.get("title") or "Recovered job", j["id"])
+            job.dir, job.payload = d, payload
+            job.session, job.before = j.get("session") or "", j.get("before") or ""
+            job.provider_id, job.model, job.effort = j.get("provider") or "", j.get("model") or "", j.get("effort") or ""
+            log("recovering job", job.id, job.aid, job.vid, j.get("status"), "session" if job.session else "no session")
+            threading.Thread(target=job_thread, args=(job, payload, j.get("status") != "queued"), daemon=True).start()
+        except Exception as e:
+            log("could not recover job in", d, e)
 
 
 # ------------------------------------------------------------------ http
@@ -2031,6 +2118,7 @@ def main():
     httpd = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     log("Beshy server on", PORT, "workspace", WORK)
     threading.Thread(target=detect_all, daemon=True).start()
+    threading.Thread(target=recover_jobs, daemon=True).start()
     if "--stay" not in sys.argv:
         threading.Thread(target=idle_watch, args=(httpd,), daemon=True).start()
     if not headless:
