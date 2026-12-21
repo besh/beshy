@@ -361,6 +361,12 @@ def asset_status(a):
     if not vs:
         return "working", "Being built"
     new = vs[-1]["id"]
+    # Approval is the artist's explicit call, so it outranks everything but a running job.
+    if a.get("approved") == new:
+        dl = a.get("delivered") or {}
+        if dl.get("version") == new:
+            return "delivered", "%s picked up by %s, %s" % (new, dl.get("by") or "an agent", time.strftime("%b %d, %H:%M", time.localtime(dl.get("time", 0))))
+        return "approved", "%s approved, waiting to be picked up" % new
     h = a.get("handoff") or {}
     if h.get("base") == new:
         return "handed", "Handed to an outside agent %s; no new version yet" % time.strftime("%b %d, %H:%M", time.localtime(h.get("time", 0)))
@@ -373,11 +379,6 @@ def asset_status(a):
     n = len([x for x in rv.get("notes") or [] if not x.get("resolved")])
     if n or (rv.get("instruction") or "").strip():
         return "notes", ("%d note%s on %s not sent yet" % (n, "" if n == 1 else "s", new)) if n else "An instruction on %s is not sent yet" % new
-    if a.get("approved") == new:
-        dl = a.get("delivered") or {}
-        if dl.get("version") == new:
-            return "delivered", "%s picked up by %s, %s" % (new, dl.get("by") or "an agent", time.strftime("%b %d, %H:%M", time.localtime(dl.get("time", 0))))
-        return "approved", "%s approved, waiting to be picked up" % new
     return "", ""
 
 

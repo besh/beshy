@@ -285,3 +285,4 @@ input[type=range] { accent-color: var(--acc); width: 110px; }
 .statrow.info { color: var(--dim); }
 .statrow span:first-child { white-space: normal; }
 #right .summary { max-height: 150px; overflow-y: auto; }
+.btn.okbtn { color: var(--st-approved); border-color: var(--st-approved); }

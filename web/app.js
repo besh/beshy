@@ -409,7 +409,7 @@ const STATUS = { working: 'AI working', handed: 'Handed off', review: 'To review
 function localStatus() {
   // Keeps the selected asset's marker current between library polls.
   const a = S.asset;
-  if (a && a.versions.length && S.vid === a.versions[a.versions.length - 1].id && ['', 'notes', 'approved', 'delivered'].includes(a.status || '')) {
+  if (a && a.versions.length && S.vid === a.versions[a.versions.length - 1].id && ['', 'notes'].includes(a.status || '')) {
     const n = S.notes.filter((x) => !x.resolved).length;
     a.status = n || (S.instruction || '').trim() ? 'notes' : (a.approved === S.vid ? 'approved' : '');
     a.statusText = n ? `${n} note${n === 1 ? '' : 's'} on ${S.vid} not sent yet` : a.status === 'notes' ? `An instruction on ${S.vid} is not sent yet` : a.status ? `${S.vid} approved` : '';
@@ -547,7 +547,7 @@ function renderTree() {
       h += `<div class="arow ${S.asset && S.asset.id === a.id ? 'sel' : ''}" data-id="${a.id}" style="${f ? '' : 'padding-left:8px'}">${img}
         <span class="nm">${esc(a.name)}${v ? '' : ' <span class="dim">(building)</span>'}</span>
         ${a.status ? `<span class="st ${a.status}" title="${esc(STATUS[a.status] + ': ' + a.statusText)}"></span>` : ''}
-        ${v && (!a.status || a.status === 'approved' || a.status === 'delivered') ? `<button class="iconbtn ok ${a.status ? 'on' : ''}" data-ok="${a.id}" title="${a.status ? 'Approved. Click to undo.' : 'Approve this version: marks it ready for your agent to pick up'}">&#10003;</button>` : ''}
+        ${v && a.status !== 'working' ? `<button class="iconbtn ok ${['approved', 'delivered'].includes(a.status) ? 'on' : ''}" data-ok="${a.id}" title="${['approved', 'delivered'].includes(a.status) ? 'Approved. Click to undo.' : 'Approve this version: marks it ready for your agent to pick up'}">&#10003;</button>` : ''}
         <button class="iconbtn more" data-more="${a.id}" title="Rename, move or delete">${ic('more', 'style="stroke-width:3"')}</button></div>`;
     }
   }
@@ -570,7 +570,7 @@ $('#tree').addEventListener('click', (e) => {
   const more = e.target.closest('[data-more]');
   if (more) return assetDialog(more.dataset.more);
   const ok = e.target.closest('[data-ok]'), oa = ok && S.assets.find((x) => x.id === ok.dataset.ok);
-  if (oa) return setAssetFlag(oa, { approved: oa.status ? '' : oa.versions[oa.versions.length - 1].id });
+  if (oa) return setAssetFlag(oa, { approved: ['approved', 'delivered'].includes(oa.status) ? '' : oa.versions[oa.versions.length - 1].id });
   const f = e.target.closest('.folder');
   if (f) { S.closed[f.dataset.folder] = !S.closed[f.dataset.folder]; localStorage.setItem('beshy.closed', JSON.stringify(S.closed)); return renderTree(); }
   const r = e.target.closest('.arow');
@@ -816,6 +816,7 @@ function renderRight() {
     <button class="btn primary big" id="btnSend" style="margin-top:10px" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} ${STAGES[S.stage].btn}${S.takes > 1 ? ` · ${S.takes} takes` : ''}</button>
     ${aiPicker(STAGES[S.stage].task, true)}
     <button class="btn small" id="btnHandoff" style="margin-top:10px;width:100%" title="Write the brief to a folder and copy a prompt, so an agent in T3 or a terminal does the work with its own project knowledge">Hand this to my own agent instead...</button>
+    ${S.asset && S.asset.versions.length ? (() => { const nv = S.asset.versions[S.asset.versions.length - 1].id, on = ['approved', 'delivered'].includes(S.asset.status); return `<button class="btn small ${on ? 'okbtn' : ''}" id="btnApprove" style="margin-top:6px;width:100%" title="Marks ${nv} as ready, so your own agent can find it in the ready list and bring it into your project">${on ? '&#10003; ' + nv + ' approved, ready to pick up (undo)' : 'Approve ' + nv + ': ready to pick up'}</button>`; })() : ''}
     ${S.stage !== 'review' && S.assets.filter((x) => x.versions.length).length > 1 ? `<button class="btn small" id="btnBatch" style="margin-top:10px;width:100%">Run on several assets...</button>` : ''}</div>`;
   $('#right').innerHTML = h;
   renderJob();
@@ -870,6 +871,11 @@ $('#right').addEventListener('click', (e) => {
   if (e.target.closest('#btnBatch')) return batchDialog();
   if (e.target.closest('#btnSend')) return sendRevision().catch(fail);
   if (e.target.closest('#btnHandoff')) return sendRevision(true).catch(fail);
+  if (e.target.closest('#btnApprove')) {
+    const a = S.asset, on = ['approved', 'delivered'].includes(a.status);
+    if (!on && a.status === 'notes' && !confirm('This version still has notes you have not sent. Approve it anyway?')) return;
+    return setAssetFlag(a, { approved: on ? '' : a.versions[a.versions.length - 1].id }).then(renderRight);
+  }
   if (e.target.closest('#btnCritique')) return sendCritique().catch(fail);
   if (e.target.closest('#palAdd')) { if (SK.palette.length < 8) SK.palette.push(['#6b7a3c', '#2b2d31', '#f5822a', '#c9c2b4', '#e9e2d2', '#3d4046', '#b23a2e', '#3a6ea5'][SK.palette.length]); savePalette(); return renderRight(); }
   if (e.target.dataset.paldel !== undefined) { SK.palette.splice(+e.target.dataset.paldel, 1); savePalette(); return renderRight(); }
