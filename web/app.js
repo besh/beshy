@@ -1556,7 +1556,7 @@ function modal(html, { bare = false, sticky = false } = {}) {
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 
 // ------------------------------------------------------------------ phone access
-async function phoneDialog() {
+async function phoneDialog(onboarding = false) {
   let d = await api('/api/phone'), via = '', busy = '', enable = '', note = '';
   const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 2 ? 'now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
   const set = async (what, path, body) => {
@@ -1571,11 +1571,11 @@ async function phoneDialog() {
     const sw = (id, on, title, sub) => `<label class="prow"><span class="grow"><b>${title}</b><small>${sub}</small></span><span class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${busy ? 'disabled' : ''}><span></span></span></label>`;
     const tsBox = {
       missing: ['Not installed on this PC', 'Install it here and on your phone, and sign in to both with the same account. It is free for personal use.', '<button class="btn small" id="tsGet">Get Tailscale</button><button class="btn small" id="tsAgain">Check again</button>'],
-      signedout: ['Not connected', 'Open Tailscale from the icons next to the Windows clock and sign in, then check again.', '<button class="btn small" id="tsAgain">Check again</button>'],
+      signedout: ['Not connected', 'Open Tailscale and sign in. This page notices by itself.', '<button class="btn small primary" id="tsOpen">Open Tailscale</button><button class="btn small" id="tsAgain">Check again</button>'],
       off: ['Ready to connect', enable ? 'Your Tailscale account needs HTTPS allowed once. Open the page, allow it, then press Connect again.' : 'Gives this PC a private address that only your own Tailscale devices can open.', `${enable ? '<button class="btn small primary" id="tsAllow">Open the page</button>' : ''}<button class="btn small ${enable ? '' : 'primary'}" id="tsOn">${busy === 'ts' ? 'Connecting...' : 'Connect'}</button>`],
       on: ['Connected', `<span style="user-select:text">${esc(u.ts)}</span>`, '<button class="btn small" id="tsOff">Disconnect</button>'],
     }[ts.state || 'missing'];
-    let h = `<div class="dhead" data-narrow>${ic('phone')} Beshy on your phone</div><div class="dsub">Review, compare, approve and send notes from your phone. The PC does the work, so it has to be on.</div><div class="dbody">
+    let h = `<div class="dhead" data-narrow>${ic('phone')} ${onboarding ? 'Use Beshy from your phone?' : 'Beshy on your phone'}</div><div class="dsub">${onboarding ? 'Optional. You can set this up later with the phone button at the top. ' : ''}Review, compare, approve and send notes from your phone. The PC does the work, so it has to be on.</div><div class="dbody">
       ${sw('phOn', d.enabled, 'Phone access', d.enabled ? 'On. Beshy keeps running when you close its window.' : 'Off. Nothing outside this PC can reach Beshy.')}`;
     if (d.error) h += `<div class="bad" style="margin:6px 0">${esc(d.error)}</div>`;
     if (note) h += `<div class="bad" style="margin:6px 0">${esc(note)}</div>`;
@@ -1594,7 +1594,7 @@ async function phoneDialog() {
           <div>Scan this with your phone's camera.</div><div class="paircode">${d.pair.code.slice(0, 3)} ${d.pair.code.slice(3)}</div><small class="dim">Your phone shows the same number, or asks you to type it. ${via === 'ts' ? 'Tailscale must be on, on the phone.' : 'The phone must be on this Wi-Fi.'}</small></div></div>`;
       } else h += `<div style="margin-top:10px"><button class="btn ${via ? 'primary' : ''}" id="phPair" ${via ? '' : 'disabled'}>Pair a phone</button>${via ? '' : ' <small class="dim">Connect Tailscale or turn on Wi-Fi first.</small>'}</div>`;
     }
-    h += '</div><div class="dfoot"><div class="grow"></div><button class="btn" id="phClose">Close</button></div>';
+    h += '</div><div class="dfoot"><div class="grow"></div>' + (onboarding && !d.devices.length ? `<button class="btn ${d.enabled ? '' : 'primary'}" id="phClose">${d.enabled ? 'Finish later' : 'Skip for now'}</button>` : `<button class="btn ${onboarding ? 'primary' : ''}" id="phClose">${onboarding ? 'Start using Beshy' : 'Close'}</button>`) + '</div>';
     const top = ($('#modal .dbody') || {}).scrollTop || 0, m = modal(h, { sticky: true });
     $('.dbody', m).scrollTop = d.pair ? 1e6 : top;
     const on = (id, fn) => { const e = $(id, m); if (e) e[e.type === 'checkbox' ? 'onchange' : 'onclick'] = fn; };
@@ -1605,18 +1605,26 @@ async function phoneDialog() {
     on('#tsGet', () => window.open('https://tailscale.com/download/windows', '_blank'));
     on('#tsAllow', () => window.open(enable, '_blank'));
     on('#tsAgain', async () => { try { d = await api('/api/phone'); } catch (e) { note = e.message; } draw(); });
+    on('#tsOpen', () => set('open', '/api/phone/tailscale/open', {}));
     on('#tsOn', () => set('ts', '/api/phone/tailscale', { on: true }));
     on('#tsOff', () => set('ts', '/api/phone/tailscale', { on: false }));
     on('#phPair', () => set('pair', '/api/phone/pair', {}));
-    on('#phClose', () => { closeModal(); api('/api/phone/pair/stop', {}).catch(() => {}); });
+    on('#phClose', () => { closeModal(); if (onboarding) toast('You are set. Import a model or start from a sketch.'); api('/api/phone/pair/stop', {}).catch(() => {}); });
     $$('[data-via]', m).forEach((b) => (b.onclick = () => { via = b.dataset.via; draw(); }));
     $$('[data-rm]', m).forEach((b) => (b.onclick = () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Remove?'; return; } set('rm', '/api/phone/remove', { id: b.dataset.rm }); }));
   };
   draw();
+  let tick = 0;
   // While a code is showing, watch for the phone that uses it.
   const timer = setInterval(async () => {
     if ($('#modal').hidden || !$('#phClose')) return clearInterval(timer);
-    if (!d.pair || busy) return;
+    if (busy) return;
+    const was = (d.tailscale || {}).state;
+    if (d.enabled && ['missing', 'signedout'].includes(was) && ++tick % 3 === 0) {
+      // Tailscale is being installed or signed in to right now: notice when that is done.
+      try { const r = await api('/api/phone'); if (r.tailscale.state !== was && !busy) { d = r; draw(); } } catch (e) { /* the next tick tries again */ }
+    }
+    if (!d.pair) return;
     try {
       const r = await api('/api/phone?quick=1');
       if (r.paired || !r.pair) { d = { ...d, ...r }; draw(); toast(r.paired ? `${(r.devices.find((x) => x.id === r.paired) || {}).name || 'Your phone'} is paired.` : 'That code expired. Press Pair a phone for a new one.', !r.paired); }
@@ -1666,7 +1674,7 @@ function settingsDialog(onboarding) {
     const can = b.ok && ready(prov(d.defaultProvider));
     h += `</div></div><div class="dfoot"><span class="dim">Agents run with full access to the version folder they are editing.</span><div class="grow"></div>
       ${onboarding ? '' : '<button class="btn" id="sCancel">Cancel</button>'}
-      <button class="btn primary" id="sSave" ${can ? '' : 'disabled'}>${onboarding ? 'Start using Beshy' : 'Save'}</button></div>`;
+      <button class="btn primary" id="sSave" ${can ? '' : 'disabled'}>${onboarding ? 'Continue' : 'Save'}</button></div>`;
     const m = modal(h, { sticky: true });
     const pickModel = (el, set) => { let v = el.value; if (v === '__custom') v = (prompt('Model id to pass to the CLI:') || '').trim(); set(v); draw(); };
     $$('input[name=defp]', m).forEach((r) => (r.onchange = () => { d.defaultProvider = r.value; draw(); }));
@@ -1689,7 +1697,7 @@ function settingsDialog(onboarding) {
       try {
         S.state = await api('/api/settings', { ...d, onboarded: true });
         closeModal(); renderChips(); renderRight();
-        if (onboarding) toast('You are set. Import a model or start from a sketch.');
+        if (onboarding) phoneDialog(true).catch(fail);
       } catch (e) { fail(e); }
     };
   };

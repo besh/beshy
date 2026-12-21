@@ -94,7 +94,7 @@ Claude Code or Codex installed and signed in.
 
 ![Beshy on a phone: review, compare, mark up](docs/phone.png)
 
-Press the phone button (top right) to review, compare, approve and send notes from a phone. The PC does the work,
+Set it up the first time Beshy starts, or any time with the phone button (top right), to review, compare, approve and send notes from a phone. The PC does the work,
 so it has to be on. Nothing outside the PC can reach Beshy until you turn **Phone access** on.
 
 1. **Tailscale** (recommended): install [Tailscale](https://tailscale.com/download) on the PC and the phone, sign in to

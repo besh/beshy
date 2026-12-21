@@ -238,6 +238,12 @@ def desktop_post(p, b):
         if r.get("enable"):
             s["tailscale"]["enable"] = r["enable"]
         return s
+    if p == "/api/phone/tailscale/open":
+        gui = os.path.join(os.path.dirname(ts_exe()), "tailscale-ipn.exe") if ts_exe() else ""
+        if not os.path.isfile(gui):
+            raise RuntimeError("Tailscale is not installed on this PC.")
+        subprocess.Popen([gui], close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        return status()
     if p == "/api/phone/pair":
         if not CFG["enabled"]:
             raise RuntimeError("Turn phone access on first.")
