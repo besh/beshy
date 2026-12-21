@@ -35,7 +35,7 @@ const ic = (n, extra = '') => `<svg class="ic" viewBox="0 0 24 24" ${extra}><pat
 const S = {
   state: null, assets: [], asset: null, vid: null, mode: 'lit', tool: 'orbit',
   notes: [], preserve: [], instruction: '', active: null, jobs: [], ai: {}, takes: 1, center: 'review',
-  compare: false, cmpVid: null, search: '', stage: 'review', projects: [], scan: {}, project: localStorage.getItem('beshy.project') || '', scanSeen: true,
+  compare: false, cmpVid: null, search: '', stage: 'review', projects: [], scan: {}, statusF: '', project: localStorage.getItem('beshy.project') || '', scanSeen: true,
   recipe: Object.assign({
     retopo: { goal: 'reduce', target: '', keepUV: true },
     uv: { method: 'auto', layout: 'atlas', margin: '8' },
@@ -388,6 +388,7 @@ function cropNote(n) {
 // ------------------------------------------------------------------ review persistence
 let saveTimer = null;
 function saveReviewSoon() {
+  localStatus();
   if (!S.asset || !S.vid) return;
   const aid = S.asset.id, vid = S.vid, data = { notes: S.notes, preserve: S.preserve, instruction: S.instruction };
   clearTimeout(saveTimer);
@@ -400,8 +401,41 @@ async function refreshAssets() {
   S.assets = j.assets; S.projects = j.projects || []; S.scan = j.scan || {};
   if (S.asset) S.asset = S.assets.find((a) => a.id === S.asset.id) || null;
   renderProjects();
+  renderStatusBar();
   renderTree();
 }
+// ------------------------------------------------------------------ status
+const STATUS = { working: 'AI working', handed: 'Handed off', review: 'To review', notes: 'Notes not sent', approved: 'Approved' };
+function localStatus() {
+  // Keeps the selected asset's marker current between library polls.
+  const a = S.asset;
+  if (a && a.versions.length && S.vid === a.versions[a.versions.length - 1].id && ['', 'notes', 'approved'].includes(a.status || '')) {
+    const n = S.notes.filter((x) => !x.resolved).length;
+    a.status = n || (S.instruction || '').trim() ? 'notes' : (a.approved === S.vid ? 'approved' : '');
+    a.statusText = n ? `${n} note${n === 1 ? '' : 's'} on ${S.vid} not sent yet` : a.status === 'notes' ? `An instruction on ${S.vid} is not sent yet` : a.status ? `${S.vid} approved` : '';
+  }
+  renderStatusBar(); renderTree();
+}
+function renderStatusBar() {
+  for (const a of S.assets) if (activeJobsFor(a.id).length && a.status !== 'working') { a.status = 'working'; a.statusText = 'An AI job is running'; }
+  const inProj = S.assets.filter((a) => !S.project || (S.project === '-' ? !a.project : a.project === S.project));
+  const n = {};
+  for (const a of inProj) if (a.status) n[a.status] = (n[a.status] || 0) + 1;
+  if (S.statusF && !n[S.statusF] && S.statusF !== 'none') S.statusF = '';
+  const keys = Object.keys(STATUS).filter((k) => n[k]);
+  const untouched = inProj.filter((a) => !a.status).length;
+  $('#statusBar').innerHTML = keys.length ? keys.map((k) => `<button class="chip ${S.statusF === k ? 'on' : ''}" data-sf="${k}" title="Show only these"><span class="st ${k}"></span>${STATUS[k]} ${n[k]}</button>`).join('')
+    + `<button class="chip ${S.statusF === 'none' ? 'on' : ''}" data-sf="none" title="Assets with nothing in progress">Untouched ${untouched}</button>` : '';
+}
+$('#statusBar').addEventListener('click', (e) => {
+  const c = e.target.closest('[data-sf]');
+  if (!c) return;
+  S.statusF = S.statusF === c.dataset.sf ? '' : c.dataset.sf; renderStatusBar(); renderTree();
+});
+async function setAssetFlag(a, body) {
+  try { await api(`/api/assets/${a.id}/update`, body); await refreshAssets(); } catch (e) { fail(e); }
+}
+
 // ------------------------------------------------------------------ projects
 const curProject = () => (S.project && S.project !== '-' && S.projects.some((p) => p.id === S.project) ? S.project : '');
 let scanTimer = null;
@@ -486,19 +520,22 @@ const fileUrl = (aid, vid, f, t) => `/files/${aid}/versions/${vid}/${f}?t=${t ||
 function renderTree() {
   if (S.leftTab === 'shots') return renderShots();
   const q = S.search.toLowerCase();
-  const list = S.assets.filter((a) => (!S.project || (S.project === '-' ? !a.project : a.project === S.project)) && (!q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q)));
+  const list = S.assets.filter((a) => (!S.statusF || (S.statusF === 'none' ? !a.status : a.status === S.statusF)) && (!S.project || (S.project === '-' ? !a.project : a.project === S.project)) && (!q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q)));
   const folders = {};
   for (const a of list) (folders[a.folder || ''] ||= []).push(a);
   let h = '';
   for (const f of Object.keys(folders).sort()) {
     const closed = S.closed[f] && !q;
-    if (f) h += `<div class="folder" data-folder="${esc(f)}">${ic(closed ? 'chevr' : 'chev')}${ic('folder')}<span>${esc(f)}</span></div>`;
+    const fst = [...new Set(folders[f].map((a) => a.status).filter(Boolean))];
+    if (f) h += `<div class="folder" data-folder="${esc(f)}">${ic(closed ? 'chevr' : 'chev')}${ic('folder')}<span>${esc(f)}</span><span class="fst">${closed ? fst.map((k) => `<span class="st ${k}" title="${STATUS[k]}"></span>`).join('') : ''}</span></div>`;
     if (closed) continue;
     for (const a of folders[f]) {
       const v = a.versions[a.versions.length - 1];
       const img = v ? `<img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt="">` : `<span class="ph"></span>`;
       h += `<div class="arow ${S.asset && S.asset.id === a.id ? 'sel' : ''}" data-id="${a.id}" style="${f ? '' : 'padding-left:8px'}">${img}
         <span class="nm">${esc(a.name)}${v ? '' : ' <span class="dim">(building)</span>'}</span>
+        ${a.status ? `<span class="st ${a.status}" title="${esc(STATUS[a.status] + ': ' + a.statusText)}"></span>` : ''}
+        ${v && (!a.status || a.status === 'approved') ? `<button class="iconbtn ok ${a.status === 'approved' ? 'on' : ''}" data-ok="${a.id}" title="${a.status === 'approved' ? 'Approved. Click to undo.' : 'Mark this version approved'}">&#10003;</button>` : ''}
         <button class="iconbtn more" data-more="${a.id}" title="Rename, move or delete">${ic('more', 'style="stroke-width:3"')}</button></div>`;
     }
   }
@@ -520,6 +557,8 @@ $('#tree').addEventListener('click', (e) => {
   }
   const more = e.target.closest('[data-more]');
   if (more) return assetDialog(more.dataset.more);
+  const ok = e.target.closest('[data-ok]'), oa = ok && S.assets.find((x) => x.id === ok.dataset.ok);
+  if (oa) return setAssetFlag(oa, { approved: oa.status === 'approved' ? '' : oa.versions[oa.versions.length - 1].id });
   const f = e.target.closest('.folder');
   if (f) { S.closed[f.dataset.folder] = !S.closed[f.dataset.folder]; localStorage.setItem('beshy.closed', JSON.stringify(S.closed)); return renderTree(); }
   const r = e.target.closest('.arow');
@@ -547,6 +586,11 @@ async function selectVersion(vid, frame = false) {
   renderVersions(); renderEmpty();
   const rv = await api(`/api/assets/${a.id}/versions/${vid}/review`).catch(() => ({}));
   if (S.asset !== a || S.vid !== vid) return;
+  if (vid === a.versions[a.versions.length - 1].id && a.seen !== vid) {
+    // Opening the newest version counts as having looked at it.
+    a.seen = vid; api(`/api/assets/${a.id}/update`, { seen: vid }).catch(() => {});
+    if (a.status === 'review') { a.status = ''; a.statusText = ''; setTimeout(() => { if (S.asset === a) localStatus(); }, 0); }
+  }
   S.notes = rv.notes || [];
   if (rv.preserve) S.preserve = rv.preserve;
   S.instruction = rv.instruction || '';
@@ -1121,6 +1165,7 @@ async function sendRevision(handoff = false) {
   askNotify();
   if (handoff) {
     const h = await api(`/api/assets/${a.id}/handoff`, payload);
+    setTimeout(() => refreshAssets().catch(() => {}), 300);
     try { await navigator.clipboard.writeText(h.prompt); } catch (e) { /* shown in the dialog instead */ }
     const m = modal(`<div class="dhead" data-narrow>${ic('spark')} Handed off</div>
       <div class="dsub">The brief, your marked-up screenshots and a copy of the model are in a folder any agent can read. Paste this into your T3 thread (it is on the clipboard already). When that agent is done it registers the result here as the next version.</div>

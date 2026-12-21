@@ -74,6 +74,9 @@ Claude Code or Codex installed and signed in.
 - **Projects** (the picker above the asset list) group assets. Point a new project at a folder and Beshy
   imports every model file under it, keeping the sub-folders; **Sync** later brings in new files and adds
   a version for any file that changed on disk.
+- **Status markers** on each asset show where it is in the loop: AI working, handed to an outside agent,
+  new version to review, notes written but not sent, or approved (the tick on the row). The chips above
+  the search filter the list to one status.
 - **Shots** save camera positions so every version can be judged from the same angle.
 - **Reference**: drop or paste concept art. The AI sees it, and you can overlay it on the viewport.
 - **Sketch**: draw or load a sketch, describe it, set corner roundness, detail and palette,

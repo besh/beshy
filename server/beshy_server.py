@@ -344,7 +344,38 @@ def load_asset(aid):
     a["versions"] = list_versions(aid)
     rd = os.path.join(asset_dir(aid), "refs")
     a["refs"] = sorted(os.listdir(rd)) if os.path.isdir(rd) else []
+    a["status"], a["statusText"] = asset_status(a)
     return a
+
+
+def asset_status(a):
+    """Where an asset is in the review loop, worked out from its jobs, notes and versions.
+    working: an AI job is running or queued.   handed: a brief went to an outside agent, no result yet.
+    review: the newest version has not been looked at.   notes: notes are written but not sent.
+    approved: the artist signed off the newest version."""
+    aid, vs = a["id"], a["versions"]
+    jobs = [j for j in list(globals().get("JOBS", {}).values())
+            if j.aid == aid and j.status in ("queued", "preparing", "agent", "exporting")]
+    if jobs:
+        return "working", "%s is %s" % (jobs[0].title or "An AI job", "waiting in the queue" if jobs[0].status == "queued" else "running")
+    if not vs:
+        return "working", "Being built"
+    new = vs[-1]["id"]
+    h = a.get("handoff") or {}
+    if h.get("base") == new:
+        return "handed", "Handed to an outside agent %s; no new version yet" % time.strftime("%b %d, %H:%M", time.localtime(h.get("time", 0)))
+    if a.get("seen") != new and (len(vs) > 1 or a.get("source") == "sketch"):
+        return "review", "%s is new and has not been looked at" % new
+    try:
+        rv = read_json(os.path.join(version_dir(aid, new), "review.json"), {}) or {}
+    except Exception:
+        rv = {}
+    n = len([x for x in rv.get("notes") or [] if not x.get("resolved")])
+    if n or (rv.get("instruction") or "").strip():
+        return "notes", ("%d note%s on %s not sent yet" % (n, "" if n == 1 else "s", new)) if n else "An instruction on %s is not sent yet" % new
+    if a.get("approved") == new:
+        return "approved", "%s approved" % new
+    return "", ""
 
 
 def list_assets():
@@ -1616,6 +1647,11 @@ class H(BaseHTTPRequestHandler):
             raise RuntimeError("no such asset")
         if rest == "/update":
             a = read_json(os.path.join(ad, "asset.json"))
+            for k in ("seen", "approved"):
+                if k in b:
+                    a[k] = str(b[k]) if re.fullmatch(r"V\d+", str(b[k])) else ""
+            if b.get("handoff") is None and "handoff" in b:
+                a.pop("handoff", None)
             for k in ("name", "folder", "project"):
                 if k in b:
                     a[k] = str(b[k]).strip()
@@ -1675,6 +1711,9 @@ class H(BaseHTTPRequestHandler):
             prompt = ("I reviewed the 3D model \"%s\" (%s) in Beshy and left notes. Read %s and look at the images in its input folder, "
                       "then make the changes and register the result as a new Beshy version the way the end of that brief describes."
                       % (asset["name"], base, os.path.join(d, "BRIEF.md")))
+            aj = read_json(os.path.join(ad, "asset.json"))
+            aj["handoff"] = {"base": base, "time": time.time(), "dir": d}
+            write_json(os.path.join(ad, "asset.json"), aj)
             return {"dir": d, "prompt": prompt}
         if rest == "/revise":
             kind = b.get("kind") or "revise"
