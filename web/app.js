@@ -808,7 +808,7 @@ function aiPicker(task, takes) {
   const short = (l) => l.replace(/^Claude /, '').replace(/ \(.*\)$/, '');
   return `<div class="aipick" data-aitask="${task}">
     <select data-ai="provider" title="Subscription for this send">${ps.map((p) => `<option value="${p.id}" ${p.id === e.p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-    <select data-ai="model" title="Model for this send">${e.p.models.map((m) => `<option value="${esc(m.id)}" ${m.id === e.model ? 'selected' : ''}>${esc(short(m.label || m.id))}</option>`).join('')}</select>
+    <select data-ai="model" title="Model for this send">${e.p.models.map((m) => `<option value="${esc(m.id)}" ${m.id === e.model ? 'selected' : ''}>${esc(short(m.label || m.id))}</option>`).join('')}<option value="+other">Other model id...</option></select>
     <select data-ai="effort" title="Effort for this send">${allowed.map((x) => `<option ${x === e.effort ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
     ${takes ? `<select id="takes" title="Run several agents on the same brief and keep the take you like best">${[1, 2, 3].map((n) => `<option value="${n}" ${n === S.takes ? 'selected' : ''}>${n} take${n > 1 ? 's' : ''}</option>`).join('')}</select>` : ''}</div>
     <div class="using">${e.over ? `Changed for this session only. <a data-act="aireset">Use my defaults</a>` : `Your default for this task. <a data-act="settings">Settings</a>`}</div>`;
@@ -859,6 +859,15 @@ $('#right').addEventListener('input', (e) => {
   if (e.target.dataset.ai) {
     const task = e.target.closest('[data-aitask]').dataset.aitask, cur = effAI(task), k = e.target.dataset.ai;
     const o = { provider: cur.p.id, model: cur.model, effort: cur.effort };
+    if (k === 'model' && e.target.value === '+other') {
+      // A model newer than Beshy's list: the id is passed straight to the CLI and remembered.
+      const id = (prompt(`Model id for ${cur.p.name} (exactly as its CLI accepts it, for example claude-opus-5-6):`) || '').trim();
+      if (!id) return renderRight();
+      const xm = Object.assign({}, S.state.settings.extraModels || {});
+      xm[cur.p.id] = [id, ...(xm[cur.p.id] || []).filter((x) => x !== id)];
+      api('/api/settings', { extraModels: xm }).then((st) => { S.state = st; S.ai[task] = Object.assign(o, { model: id }); renderRight(); }).catch((err) => { fail(err); renderRight(); });
+      return;
+    }
     o[k] = e.target.value;
     if (k === 'provider') { const own = S.state.settings.providers[o.provider] || {}, p = prov(o.provider); o.model = own.model || p.defaultModel; o.effort = own.effort || p.defaultEffort; }
     S.ai[task] = o;

@@ -155,6 +155,7 @@ def which_any(names, extra=()):
 
 CLAUDE_MODELS = [
     {"id": "claude-fable-5-2", "label": "Claude Fable 5.2 (most capable)"},
+    {"id": "claude-opus-5-6", "label": "Claude Opus 5.6"},
     {"id": "claude-opus-5-5", "label": "Claude Opus 5.5"},
     {"id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5 (faster)"},
     {"id": "claude-haiku-5-5", "label": "Claude Haiku 5.5 (fastest)"},
@@ -1479,7 +1480,14 @@ def projects_public():
 def public_state(force=False):
     s = load_settings()
     b = find_blender(s.get("blender", ""))
-    provs = detect_all(force)
+    provs = []
+    for p in detect_all(force):
+        # Model ids the user added by hand, for models newer than this copy of Beshy knows about.
+        p = dict(p)
+        have = {m["id"] for m in p.get("models") or []}
+        extra = [str(x) for x in (s.get("extraModels") or {}).get(p["id"], []) if str(x) not in have]
+        p["models"] = [{"id": x, "label": x, "custom": True} for x in extra] + list(p.get("models") or [])
+        provs.append(p)
     return {"settings": s, "blender": blender_info(b), "providers": provs, "tasks": TASKS,
             "workspace": WORK, "agentsDoc": os.path.join(ROOT, "AGENTS.md"), "port": PORT, "jobs": [j.public(10 ** 9) for j in JOBS.values()
                                         if j.status in ("queued", "preparing", "agent", "exporting")]}
@@ -1608,6 +1616,9 @@ class H(BaseHTTPRequestHandler):
             for k in ("onboarded", "blender", "defaultProvider", "providers", "lastBrowse", "lastExport"):
                 if k in b:
                     s[k] = b[k]
+            if isinstance(b.get("extraModels"), dict):
+                s["extraModels"] = {k: [str(x).strip()[:80] for x in v if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]+", str(x).strip())][:12]
+                                    for k, v in b["extraModels"].items() if k in ("claude", "codex") and isinstance(v, list)}
             for t, tv in (b.get("tasks") or {}).items():
                 if t in s["tasks"]:
                     s["tasks"][t] = {"provider": tv.get("provider", ""), "model": tv.get("model", ""), "effort": tv.get("effort", "")}
