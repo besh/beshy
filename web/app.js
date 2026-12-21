@@ -459,7 +459,7 @@ function renderProjects() {
     + S.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${p.count})</option>`).join('')
     + (S.projects.length && loose ? `<option value="-">No project (${loose})</option>` : '')
     + `<option disabled>──────────</option><option value="+new">New project...</option>`
-    + (curProject() ? `<option value="+del">Remove this project...</option>` : '');
+    + (curProject() ? `<option value="+set">Project settings and art direction...</option><option value="+del">Remove this project...</option>` : '');
   sel.value = S.project || '';
   const p = S.projects.find((x) => x.id === S.project), sc = S.scan || {};
   $('#btnProjSync').hidden = !(p && p.root) || !!sc.running;
@@ -484,6 +484,7 @@ function renderProjects() {
 $('#projSel').addEventListener('change', async (e) => {
   const v = e.target.value;
   if (v === '+new') { e.target.value = S.project || ''; return projectDialog(); }
+  if (v === '+set') { e.target.value = S.project || ''; return projectSettings(); }
   if (v === '+del') {
     e.target.value = S.project || '';
     const p = S.projects.find((x) => x.id === S.project);
@@ -496,6 +497,36 @@ $('#projSel').addEventListener('change', async (e) => {
   S.project = v; localStorage.setItem('beshy.project', v); renderProjects(); renderTree();
 });
 $('#btnProjSync').onclick = async () => { try { S.scanSeen = false; await api(`/api/projects/${S.project}/sync`, {}); await refreshAssets(); } catch (e) { fail(e); } };
+async function projectSettings() {
+  const pid = curProject();
+  if (!pid) return;
+  let name = null, style = null;
+  const draw = () => {
+    const p = S.projects.find((x) => x.id === pid);
+    if (!p) return closeModal();
+    if (name === null) { name = p.name; style = p.style || ''; }
+    const m = modal(`<div class="dhead" data-narrow>${ic('folder')} ${esc(p.name)}: project settings</div>
+      <div class="dsub">The art direction below is added to every brief for assets in this project: revisions, sketches, retopology, UVs, textures and AI critiques. Use it to keep all the models in one style.</div>
+      <div class="dbody"><label class="field"><span>Name</span><input id="psName" value="${esc(name)}" spellcheck="false"></label>
+      <label class="field"><span>Art direction</span><textarea id="psStyle" rows="9" spellcheck="true" placeholder="Example: Chunky, toy-like proportions. Big rounded bevels, no sharp edges. Flat saturated colours, one material slot per colour, no textures. Details are modelled, large and few. Slightly oversized handles, buttons and wheels.">${esc(style)}</textarea></label>
+      <div class="field"><span>Style reference images (${p.styleRefs.length} of 8). The AI is shown these with every task.</span></div>
+      <div class="row" style="flex-wrap:wrap;gap:8px">${p.styleRefs.map((f) => `<div style="position:relative"><img src="/api/projects/${pid}/style/${encodeURIComponent(f)}" title="${esc(f)}" style="width:92px;height:92px;object-fit:cover;border-radius:8px;border:1px solid var(--line)"><button class="iconbtn" data-sdel="${esc(f)}" title="Remove" style="position:absolute;top:2px;right:2px;background:var(--panel)">&times;</button></div>`).join('')}
+        ${p.styleRefs.length < 8 ? '<button class="btn" id="psAdd" style="width:92px;height:92px">Add image</button>' : ''}<input type="file" id="psFile" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
+      ${p.root ? `<div class="dim" style="font-size:12.5px;margin-top:10px">Imports from ${esc(p.root)}</div>` : ''}</div>
+      <div class="dfoot"><div class="grow"></div><button class="btn" id="psCancel">Close</button><button class="btn primary" id="psSave">Save</button></div>`, { sticky: true });
+    const keep = () => { name = $('#psName', m).value; style = $('#psStyle', m).value; };
+    const reload = async (j) => { S.projects = j.projects; renderProjects(); draw(); };
+    $('#psCancel', m).onclick = closeModal;
+    $('#psSave', m).onclick = async () => { keep(); try { const j = await api(`/api/projects/${pid}/update`, { name, style }); S.projects = j.projects; renderProjects(); closeModal(); toast('Project settings saved. They apply to the next AI task.'); } catch (e) { fail(e); } };
+    if ($('#psAdd', m)) $('#psAdd', m).onclick = () => $('#psFile', m).click();
+    $('#psFile', m).onchange = async (e) => {
+      keep();
+      try { let j; for (const f of e.target.files) j = await api(`/api/projects/${pid}/style/add`, { name: f.name, data: await readFile(f) }); if (j) await reload(j); } catch (err) { fail(err); await refreshAssets(); draw(); }
+    };
+    m.querySelectorAll('[data-sdel]').forEach((b) => { b.onclick = async () => { keep(); try { await reload(await api(`/api/projects/${pid}/style/delete`, { name: b.dataset.sdel })); } catch (e) { fail(e); } }; });
+  };
+  draw();
+}
 async function projectDialog() {
   let cur = null, name = '', blendOnly = false;
   const go = async (p) => { try { cur = await api('/api/browse?path=' + encodeURIComponent(p)); draw(); } catch (e) { fail(e); } };
@@ -1712,6 +1743,7 @@ async function boot() {
 // #test=marks|settings|sketch|import|wire : drives the UI for automated screenshots.
 async function selfTest() {
   const t = new URLSearchParams(location.hash.slice(1)).get('test') || (location.hash.includes('stage=') ? 'stage' : '');
+  if (t === 'projset') { S.project = (S.projects[0] || {}).id || ''; renderProjects(); return projectSettings(); }
   if (!t) return;
   await new Promise((r) => setTimeout(r, 400));
   const hp = new URLSearchParams(location.hash.slice(1));

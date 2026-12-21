@@ -74,6 +74,8 @@ Claude Code or Codex installed and signed in.
 - **Projects** (the picker above the asset list) group assets. Point a new project at a folder and Beshy
   imports every model file under it, keeping the sub-folders; **Sync** later brings in new files and adds
   a version for any file that changed on disk.
+- **Project art direction** (picker, *Project settings and art direction...*): a written style guide and up to
+  eight style images that are added to every AI brief for assets in that project, so all its models stay in one style.
 - **Status markers** on each asset show where it is in the loop: AI working, handed to an outside agent,
   new version to review, notes written but not sent, or approved (the tick on the row). The chips above
   the search filter the list to one status.

@@ -1052,7 +1052,7 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
           common_rules(),
           "Start by inspecting the scene and rendering the current state so you know what you are changing."]
     with open(os.path.join(d, "BRIEF.md"), "w", encoding="utf8") as f:
-        f.write("\n".join(L))
+        f.write("\n".join(L + project_style_lines(asset, inp)))
 
 
 def write_sketch_brief(d, asset, payload, blender, ver):
@@ -1136,7 +1136,7 @@ def write_sketch_brief(d, asset, payload, blender, ver):
           common_rules().replace("one or two plain sentences per note saying what you changed",
                                  "a few plain sentences on what you built and how it is put together")]
     with open(os.path.join(d, "BRIEF.md"), "w", encoding="utf8") as f:
-        f.write("\n".join(L))
+        f.write("\n".join(L + project_style_lines(asset, inp)))
 
 
 def write_critique_brief(d, asset, base_vid, blender, ver):
@@ -1176,7 +1176,7 @@ def write_critique_brief(d, asset, base_vid, blender, ver):
           "- Blender prints a lot to the console; pipe it through `tail` so you only read the end.", "",
           "## When you are done", "Also write SUMMARY.md: two or three plain sentences with your overall verdict. No markdown symbols."]
     with open(os.path.join(d, "BRIEF.md"), "w", encoding="utf8") as f:
-        f.write("\n".join(L))
+        f.write("\n".join(L + project_style_lines(asset, inp)))
 
 
 def read_critique(d):
@@ -1364,6 +1364,44 @@ def get_project(pid):
     raise RuntimeError("no such project")
 
 
+def project_style_dir(pid):
+    if not re.fullmatch(r"[a-z0-9\-]+", pid or ""):
+        raise RuntimeError("bad project id")
+    return os.path.join(WORK, "projects", pid, "style")
+
+
+def project_style_refs(pid):
+    sd = project_style_dir(pid)
+    return sorted(f for f in os.listdir(sd) if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))) if os.path.isdir(sd) else []
+
+
+def project_style_lines(asset, inp):
+    """The project's art direction, added to every brief for an asset in that project."""
+    pid = asset.get("project") or ""
+    try:
+        p = get_project(pid) if pid else None
+    except Exception:
+        p = None
+    if not p:
+        return []
+    text, imgs = (p.get("style") or "").strip(), project_style_refs(pid)
+    if not text and not imgs:
+        return []
+    L = ["", "", "## Project art direction",
+         "This model belongs to the project **%s**. Every asset in that project has to look like it belongs with the others, "
+         "so hold to this direction in everything you make, change or judge. It applies on top of the task above. "
+         "Where one of the artist's own notes contradicts it, the note wins; say so in the summary." % p["name"]]
+    if text:
+        L += ["", text]
+    if imgs:
+        L.append("")
+    for fn in imgs:
+        shutil.copy2(os.path.join(project_style_dir(pid), fn), os.path.join(inp, "style_" + fn))
+        L.append("- `input/style_%s` - project style reference. Look at it. Match its shape language, edge softness, "
+                 "level of detail, palette and material feel; do not copy its subject." % fn)
+    return L
+
+
 def scan_models(root, exts):
     out, work = [], os.path.normcase(os.path.abspath(WORK))
     for dp, dn, fn in os.walk(root):
@@ -1430,7 +1468,7 @@ def projects_public():
     counts = {}
     for a in list_assets():
         counts[a.get("project") or ""] = counts.get(a.get("project") or "", 0) + 1
-    return [dict(p, count=counts.get(p["id"], 0)) for p in load_projects()]
+    return [dict(p, count=counts.get(p["id"], 0), styleRefs=project_style_refs(p["id"])) for p in load_projects()]
 
 
 def public_state(force=False):
@@ -1519,6 +1557,11 @@ class H(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/assets/([a-z0-9\-]+)/versions/(V\d+)/review", p)
             if m:
                 return self.send_json(read_json(os.path.join(version_dir(m.group(1), m.group(2)), "review.json"), {}) or {})
+            m = re.fullmatch(r"/api/projects/([a-z0-9\-]+)/style/([^/\\]+)", p)
+            if m:
+                if m.group(2) not in project_style_refs(m.group(1)):
+                    return self.send_json({"error": "not found"}, 404)
+                return self.send_file(os.path.join(project_style_dir(m.group(1)), m.group(2)), cache=False)
             if p.startswith("/files/"):
                 rel = p[len("/files/"):]
                 full = os.path.abspath(os.path.join(ASSETS, rel))
@@ -1593,9 +1636,43 @@ class H(BaseHTTPRequestHandler):
             if SCAN.get("running"):
                 SCAN["cancel"] = True
             return {"ok": True}
-        m = re.fullmatch(r"/api/projects/([a-z0-9\-]+)/(sync|delete)", p)
+        m = re.fullmatch(r"/api/projects/([a-z0-9\-]+)/(sync|delete|update|style/add|style/delete)", p)
         if m:
             pid = m.group(1)
+            if m.group(2) == "update":
+                with LOCK:
+                    ps = load_projects()
+                    for x in ps:
+                        if x["id"] == pid:
+                            if "name" in b and str(b["name"]).strip():
+                                x["name"] = str(b["name"]).strip()[:60]
+                            if "style" in b:
+                                x["style"] = str(b["style"])[:8000]
+                    write_json(PROJECTS, ps)
+                get_project(pid)
+                return {"projects": projects_public()}
+            if m.group(2) == "style/add":
+                get_project(pid)
+                sd = project_style_dir(pid)
+                os.makedirs(sd, exist_ok=True)
+                if len(project_style_refs(pid)) >= 8:
+                    raise RuntimeError("A project can hold up to 8 style images. Remove one first.")
+                stem = re.sub(r"[^a-zA-Z0-9_]+", "_", os.path.splitext(str(b.get("name") or "ref"))[0])[:40] or "ref"
+                tmp = os.path.join(sd, "_new")
+                ext = {"jpeg": "jpg"}.get(save_data_url(b.get("data"), tmp), None)
+                kind = re.match(r"data:image/(\w+);", b.get("data") or "").group(1)
+                ext = {"jpeg": "jpg"}.get(kind, kind)
+                fn, i = "%s.%s" % (stem, ext), 2
+                while os.path.exists(os.path.join(sd, fn)):
+                    fn = "%s_%d.%s" % (stem, i, ext)
+                    i += 1
+                os.replace(tmp, os.path.join(sd, fn))
+                return {"projects": projects_public()}
+            if m.group(2) == "style/delete":
+                fn = os.path.basename(str(b.get("name") or ""))
+                if fn in project_style_refs(pid):
+                    os.remove(os.path.join(project_style_dir(pid), fn))
+                return {"projects": projects_public()}
             if m.group(2) == "sync":
                 start_sync(pid)
                 return {"scan": dict(SCAN)}
