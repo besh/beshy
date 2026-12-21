@@ -69,7 +69,8 @@ Claude Code or Codex installed and signed in.
 - **UV** tab: checker view and the UV layout; ask for an unwrap or repack.
 - **Texture** tab: lists the image maps; bake the current look into textures or ask for a
   new paint job.
-- **Versions** keep every step. Compare any two as an overlay or a side-by-side wipe.
+- **Versions** keep every step. Compare any two by dragging a handle between them,
+  from any angle, or as an overlay.
   Click a version's menu to export it, open it, reload it after hand edits, or delete it.
 - **Projects** (the picker above the asset list) group assets. Point a new project at a folder and Beshy
   imports every model file under it, keeping the sub-folders; **Sync** later brings in new files and adds
@@ -89,6 +90,25 @@ Claude Code or Codex installed and signed in.
   version when you come back to its window.
 - Drag a model file onto the window to import it.
 
+## On your phone
+
+![Beshy on a phone: review, compare, mark up](docs/phone.png)
+
+Press the phone button (top right) to review, compare, approve and send notes from a phone. The PC does the work,
+so it has to be on. Nothing outside the PC can reach Beshy until you turn **Phone access** on.
+
+1. **Tailscale** (recommended): install [Tailscale](https://tailscale.com/download) on the PC and the phone, sign in to
+   both with the same account, then press **Connect**. The phone gets a private https address that works anywhere.
+   **Home Wi-Fi** works without it, but only at home, unencrypted and without notifications.
+2. Press **Pair a phone** and scan the code with the phone's camera. On an iPhone, add the page to the Home Screen first
+   and pair from there by typing the number; notifications only work that way.
+
+A phone is a separate, much smaller door: it can look at models, approve, send notes, and stop or retry jobs. It cannot browse
+the PC, change settings, import, export or delete. Still, notes start an AI agent that has full access to the PC, so
+pair only phones you trust, and remove a lost one from the same dialog. Tailscale carries the traffic; Beshy never turns on
+Funnel, which would make the address public. Notifications pass through Apple, Google or Microsoft as an empty
+"something happened"; the phone then asks your PC what it was.
+
 ## Settings
 
 The gear (top right) shows what was detected on this PC. Choose the default subscription,
@@ -99,13 +119,15 @@ you install or sign in to later.
 ## Layout
 
     server/beshy_server.py   local web server + job runner (stdlib only, runs on Blender's Python)
+    server/beshy_phone.py    the separate, restricted server that paired phones use (off by default)
     tools/beshy_blender.py   Blender worker: import, export, render, inspect
-    web/                     the UI (three.js viewport)
+    web/                     the UI (three.js viewport); web/m is the phone app
     workspace/               your library, settings and logs (not in git)
       assets/<asset>/versions/V01/model.blend, model.glb, thumb.png, BRIEF.md, SUMMARY.md ...
 
 The server listens on 127.0.0.1:47810 only and quits a couple of minutes after the window
-closes (it waits for running jobs). 
+closes (it waits for running jobs). With phone access on it keeps running, and phones connect to
+a second server on port 47820.
 
 **Agents run with permission prompts off** (Claude: `bypassPermissions`; Codex: approvals and
 sandbox bypassed) so they can drive Blender unattended. They are started in the version folder

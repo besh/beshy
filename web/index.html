@@ -19,6 +19,7 @@
     <div class="grow"></div>
     <div id="blenderChip" class="chip"></div>
     <button id="aiChip" class="chip btnchip" title="AI subscription and models"></button>
+    <button id="btnPhone" class="iconbtn" title="Beshy on your phone"></button>
     <button id="btnHelp" class="iconbtn" title="Keyboard shortcuts (?)">?</button>
     <button id="btnSettings" class="iconbtn" title="Settings"></button>
     <div class="sep"></div>
@@ -70,7 +71,7 @@
         <div id="vpInfo" class="vpinfo"></div>
         <div id="uvPanel" class="uvpanel" hidden><canvas id="uvCanvas" width="760" height="760"></canvas><div id="uvCap" class="uvcap"></div></div>
         <img id="refOverlay" class="refoverlay" alt="" hidden>
-        <div id="wipeLine" class="wipeline" hidden><span>current</span><span>compare</span></div>
+        <div id="wipeLine" class="wipeline" hidden><span id="wipeL"></span><span id="wipeR"></span><div id="wipeGrab" class="wipegrab" tabindex="0" role="slider" aria-label="Compare position" aria-valuemin="0" aria-valuemax="100" title="Drag to compare. Double-click to centre."><i></i></div></div>
         <div id="refCtl" class="refctl" hidden>Reference overlay <input id="refOpacity" type="range" min="5" max="100" value="45"><button class="iconbtn" id="refOff" title="Hide overlay"></button></div>
         <div id="vpDrop" class="vpdrop" hidden>Drop a model to import it, or an image to add it as reference</div>
         <div id="vpEmpty" class="vpempty"></div>
@@ -103,13 +104,14 @@
     <label class="toggle"><input id="cmpToggle" type="checkbox"><span></span> Compare</label>
     <select id="cmpSelect" class="sel" title="Version to compare against"></select>
     <div class="vsep"></div>
-    <select id="cmpMode" class="sel" title="How to compare"><option value="overlay">Overlay</option><option value="wipe">Wipe</option></select>
-    <input id="cmpSlider" type="range" min="0" max="100" value="50">
+    <select id="cmpMode" class="sel" title="How to compare"><option value="wipe">Drag</option><option value="overlay">Overlay</option></select>
+    <input id="cmpSlider" type="range" min="0" max="100" step="0.1" value="50">
     <span id="cmpPct" class="pct">50%</span>
   </footer>
 </div>
 <div id="modal" class="modal" hidden></div>
 <div id="toasts" class="toasts"></div>
+<script src="vendor/qrcode.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

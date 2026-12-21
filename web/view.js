@@ -112,9 +112,9 @@ export class View {
     this.request();
   }
 
-  async load(url) {
+  async load(url, onProgress) {
     const token = ++this._token;
-    const gltf = await this.loader.loadAsync(url);
+    const gltf = await this.loader.loadAsync(url, onProgress);
     if (token !== this._token) return false;
     if (this.root) { this.scene.remove(this.root); disposeTree(this.root); }
     this.root = gltf.scene;
@@ -259,6 +259,7 @@ export class View {
   }
 
   project(p) {
+    this.camera.updateMatrixWorld();    // the camera may have moved since the last render
     const v = new THREE.Vector3().fromArray(p).project(this.camera);
     return { x: v.x, y: v.y, behind: v.z > 1 };
   }

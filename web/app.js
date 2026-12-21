@@ -17,6 +17,7 @@ const ICONS = {
   wire: 'M12 3a9 9 0 100 18 9 9 0 000-18z M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18',
   camera: 'M4 8h3l2-3h6l2 3h3v11H4z M12 11a3 3 0 100 6 3 3 0 000-6z',
   target: 'M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v4 M12 18v4 M2 12h4 M18 12h4', grid: 'M4 4h16v16H4z M4 10h16 M4 15h16 M10 4v16 M15 4v16',
+  phone: 'M8 2.5h8a1.5 1.5 0 011.5 1.5v16a1.5 1.5 0 01-1.5 1.5H8A1.5 1.5 0 016.5 20V4A1.5 1.5 0 018 2.5z M11 18.5h2',
   gear: 'M12 9a3 3 0 100 6 3 3 0 000-6z M19 12a7 7 0 00-.1-1.3l2-1.6-2-3.4-2.4 1a7 7 0 00-2.2-1.3L14 3h-4l-.3 2.4a7 7 0 00-2.2 1.3l-2.4-1-2 3.4 2 1.6a7 7 0 000 2.6l-2 1.6 2 3.4 2.4-1a7 7 0 002.2 1.3L10 21h4l.3-2.4a7 7 0 002.2-1.3l2.4 1 2-3.4-2-1.6c.1-.4.1-.9.1-1.3z',
   folder: 'M3 6h6l2 2h10v11H3z', chev: 'M6 9l6 6 6-6', chevr: 'M9 6l6 6-6 6', layers: 'M12 3l9 5-9 5-9-5z M3 13l9 5 9-5',
   chat: 'M4 5h16v11H9l-5 4z', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z',
@@ -724,14 +725,33 @@ $('#cmpSelect').addEventListener('change', (e) => { S.cmpVid = e.target.value; S
 function compareStyle() {
   const on = gl2.style.display === 'block', pct = +$('#cmpSlider').value, wipe = on && $('#cmpMode').value === 'wipe';
   gl2.style.opacity = wipe ? 1 : pct / 100;
-  gl2.style.clipPath = wipe ? `inset(0 0 0 ${pct}%)` : '';
-  gl.style.clipPath = wipe ? `inset(0 ${100 - pct}% 0 0)` : '';
+  // The older version is always on the left, whichever of the two is open.
+  const num = (v) => +String(v || 'V0').slice(1), curLeft = num(S.vid) < num(S.cmpVid), L = `inset(0 ${100 - pct}% 0 0)`, R = `inset(0 0 0 ${pct}%)`;
+  gl.style.clipPath = wipe ? (curLeft ? L : R) : '';
+  gl2.style.clipPath = wipe ? (curLeft ? R : L) : '';
   $('#wipeLine').hidden = !wipe;
   $('#wipeLine').style.left = pct + '%';
-  $('#cmpPct').textContent = pct + '%';
+  $('#wipeL').textContent = curLeft ? S.vid : S.cmpVid;
+  $('#wipeR').textContent = curLeft ? S.cmpVid : S.vid;
+  $('#wipeGrab').setAttribute('aria-valuenow', Math.round(pct));
+  $('#cmpPct').textContent = Math.round(pct) + '%';
+  $('#cmpSlider').hidden = $('#cmpPct').hidden = $('#cmpMode').value === 'wipe';
 }
 $('#cmpSlider').addEventListener('input', compareStyle);
-$('#cmpMode').addEventListener('change', compareStyle);
+$('#cmpMode').value = localStorage.getItem('beshy.cmpMode') || 'wipe';
+$('#cmpMode').addEventListener('change', (e) => { localStorage.setItem('beshy.cmpMode', e.target.value); compareStyle(); });
+{
+  const grab = $('#wipeGrab'), slider = $('#cmpSlider');
+  const at = (pct) => { slider.value = Math.max(0, Math.min(100, pct)); compareStyle(); };
+  grab.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); grab.setPointerCapture(e.pointerId); grab.focus({ preventScroll: true }); });
+  grab.addEventListener('pointermove', (e) => { if (grab.hasPointerCapture(e.pointerId)) at((e.clientX - vp.getBoundingClientRect().left) / W * 100); });
+  grab.addEventListener('dblclick', () => at(50));
+  grab.addEventListener('keydown', (e) => {
+    const d = { ArrowLeft: -2, ArrowRight: 2 }[e.key];
+    if (d) { e.preventDefault(); e.stopPropagation(); at(+slider.value + d); }
+  });
+  compareStyle();
+}
 
 // ------------------------------------------------------------------ references
 function renderRefs() {
@@ -1535,6 +1555,75 @@ function modal(html, { bare = false, sticky = false } = {}) {
 }
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 
+// ------------------------------------------------------------------ phone access
+async function phoneDialog() {
+  let d = await api('/api/phone'), via = '', busy = '', enable = '', note = '';
+  const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 2 ? 'now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const set = async (what, path, body) => {
+    busy = what; note = ''; draw();
+    try { const r = await api(path, body); d = { ...d, ...r }; enable = (r.tailscale || {}).enable || ''; } catch (e) { note = e.message; }
+    busy = ''; draw();
+  };
+  const urls = () => ({ ts: (d.tailscale || {}).url || '', wifi: d.wifiUrl });
+  const draw = () => {
+    const ts = d.tailscale || {}, u = urls();
+    if (!u[via]) via = u.ts ? 'ts' : u.wifi ? 'wifi' : '';
+    const sw = (id, on, title, sub) => `<label class="prow"><span class="grow"><b>${title}</b><small>${sub}</small></span><span class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${busy ? 'disabled' : ''}><span></span></span></label>`;
+    const tsBox = {
+      missing: ['Not installed on this PC', 'Install it here and on your phone, and sign in to both with the same account. It is free for personal use.', '<button class="btn small" id="tsGet">Get Tailscale</button><button class="btn small" id="tsAgain">Check again</button>'],
+      signedout: ['Not connected', 'Open Tailscale from the icons next to the Windows clock and sign in, then check again.', '<button class="btn small" id="tsAgain">Check again</button>'],
+      off: ['Ready to connect', enable ? 'Your Tailscale account needs HTTPS allowed once. Open the page, allow it, then press Connect again.' : 'Gives this PC a private address that only your own Tailscale devices can open.', `${enable ? '<button class="btn small primary" id="tsAllow">Open the page</button>' : ''}<button class="btn small ${enable ? '' : 'primary'}" id="tsOn">${busy === 'ts' ? 'Connecting...' : 'Connect'}</button>`],
+      on: ['Connected', `<span style="user-select:text">${esc(u.ts)}</span>`, '<button class="btn small" id="tsOff">Disconnect</button>'],
+    }[ts.state || 'missing'];
+    let h = `<div class="dhead" data-narrow>${ic('phone')} Beshy on your phone</div><div class="dsub">Review, compare, approve and send notes from your phone. The PC does the work, so it has to be on.</div><div class="dbody">
+      ${sw('phOn', d.enabled, 'Phone access', d.enabled ? 'On. Beshy keeps running when you close its window.' : 'Off. Nothing outside this PC can reach Beshy.')}`;
+    if (d.error) h += `<div class="bad" style="margin:6px 0">${esc(d.error)}</div>`;
+    if (note) h += `<div class="bad" style="margin:6px 0">${esc(note)}</div>`;
+    if (d.enabled) {
+      h += `<div class="prow"><span class="grow"><b>Tailscale</b><small>${tsBox[0]}. ${tsBox[1]}</small></span>${tsBox[2]}</div>
+        ${sw('phWifi', d.wifi, 'Home Wi-Fi', d.wifi ? `<span style="user-select:text">${esc(d.wifiUrl)}</span>. No notifications, and not encrypted, so use it only on a network you trust.` : 'Works at home without Tailscale. No notifications, and not encrypted.')}
+        ${sw('phAwake', d.awake, 'Keep this PC awake', 'Stops it going to sleep while phone access is on.')}
+        ${sw('phStart', d.startup, 'Start with Windows', 'Runs quietly when you sign in, without opening a window.')}
+        <div class="sect">Phones</div>`;
+      h += d.devices.map((x) => `<div class="prow"><span class="grow"><b>${esc(x.name)}</b><small>Last used ${ago(x.seen)}${x.push ? ', notifications on' : ''}</small></span><button class="btn small" data-rm="${x.id}">Remove</button></div>`).join('');
+      if (d.pair && via) {
+        const link = u[via] + '#pair=' + d.pair.secret, q = qrcode(0, 'M');
+        q.addData(link); q.make();
+        h += `<div class="pairbox"><div class="qr">${q.createSvgTag({ cellSize: 4, margin: 8, scalable: true })}</div><div class="grow">
+          ${u.ts && u.wifi ? `<div class="seg" style="margin-bottom:10px"><button class="${via === 'ts' ? 'on' : ''}" data-via="ts">Tailscale</button><button class="${via === 'wifi' ? 'on' : ''}" data-via="wifi">Wi-Fi</button></div>` : ''}
+          <div>Scan this with your phone's camera.</div><div class="paircode">${d.pair.code.slice(0, 3)} ${d.pair.code.slice(3)}</div><small class="dim">Your phone shows the same number, or asks you to type it. ${via === 'ts' ? 'Tailscale must be on, on the phone.' : 'The phone must be on this Wi-Fi.'}</small></div></div>`;
+      } else h += `<div style="margin-top:10px"><button class="btn ${via ? 'primary' : ''}" id="phPair" ${via ? '' : 'disabled'}>Pair a phone</button>${via ? '' : ' <small class="dim">Connect Tailscale or turn on Wi-Fi first.</small>'}</div>`;
+    }
+    h += '</div><div class="dfoot"><div class="grow"></div><button class="btn" id="phClose">Close</button></div>';
+    const top = ($('#modal .dbody') || {}).scrollTop || 0, m = modal(h, { sticky: true });
+    $('.dbody', m).scrollTop = d.pair ? 1e6 : top;
+    const on = (id, fn) => { const e = $(id, m); if (e) e[e.type === 'checkbox' ? 'onchange' : 'onclick'] = fn; };
+    on('#phOn', (e) => set('set', '/api/phone/set', { enabled: e.target.checked }));
+    on('#phWifi', (e) => set('set', '/api/phone/set', { wifi: e.target.checked }));
+    on('#phAwake', (e) => set('set', '/api/phone/set', { awake: e.target.checked }));
+    on('#phStart', (e) => set('set', '/api/phone/set', { startup: e.target.checked }));
+    on('#tsGet', () => window.open('https://tailscale.com/download/windows', '_blank'));
+    on('#tsAllow', () => window.open(enable, '_blank'));
+    on('#tsAgain', async () => { try { d = await api('/api/phone'); } catch (e) { note = e.message; } draw(); });
+    on('#tsOn', () => set('ts', '/api/phone/tailscale', { on: true }));
+    on('#tsOff', () => set('ts', '/api/phone/tailscale', { on: false }));
+    on('#phPair', () => set('pair', '/api/phone/pair', {}));
+    on('#phClose', () => { closeModal(); api('/api/phone/pair/stop', {}).catch(() => {}); });
+    $$('[data-via]', m).forEach((b) => (b.onclick = () => { via = b.dataset.via; draw(); }));
+    $$('[data-rm]', m).forEach((b) => (b.onclick = () => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Remove?'; return; } set('rm', '/api/phone/remove', { id: b.dataset.rm }); }));
+  };
+  draw();
+  // While a code is showing, watch for the phone that uses it.
+  const timer = setInterval(async () => {
+    if ($('#modal').hidden || !$('#phClose')) return clearInterval(timer);
+    if (!d.pair || busy) return;
+    try {
+      const r = await api('/api/phone?quick=1');
+      if (r.paired || !r.pair) { d = { ...d, ...r }; draw(); toast(r.paired ? `${(r.devices.find((x) => x.id === r.paired) || {}).name || 'Your phone'} is paired.` : 'That code expired. Press Pair a phone for a new one.', !r.paired); }
+    } catch (e) { /* the next tick tries again */ }
+  }, 1500);
+}
+
 function settingsDialog(onboarding) {
   const d = clone(S.state.settings);
   let scanning = false;
@@ -1689,6 +1778,7 @@ function buildChrome() {
   $('#btnImport').textContent = 'Import';
   $('#btnSketch').textContent = 'New'; $('#btnSketch').title = 'Start a new model from a description, concept art or a sketch';
   $('#btnSettings').innerHTML = ic('gear');
+  $('#btnPhone').innerHTML = ic('phone');
   $('#btnOpenBlender').innerHTML = `${ic('cube')} Open in Blender`;
   $('#btnFrame').innerHTML = ic('target');
   $('#btnGrid').innerHTML = ic('grid');
@@ -1727,6 +1817,7 @@ $('#btnImport').onclick = () => importDialog().catch(fail);
 $('#btnSketch').onclick = () => setCenter('sketch');
 $('#btnSettings').onclick = $('#aiChip').onclick = () => settingsDialog(false);
 $('#btnHelp').onclick = helpDialog;
+$('#btnPhone').onclick = () => phoneDialog().catch(fail);
 $('#btnOpenBlender').onclick = () => S.asset && S.vid && api(`/api/assets/${S.asset.id}/versions/${S.vid}/open`, {}).then(() => toast(`Opening ${S.vid} in Blender. Edits you save there change this version.`)).catch(fail);
 $('#btnRender').onclick = async (e) => {
   if (!S.asset || !S.vid) return;
@@ -1908,6 +1999,7 @@ async function selfTest() {
   if (t === 'shots') { $('[data-lt="shots"]').click(); return; }
   if (t === 'wipe') { $('#cmpToggle').checked = true; S.compare = true; $('#cmpMode').value = 'wipe'; renderVersions(); await syncCompare(); return; }
   if (t === 'settings') return settingsDialog(false);
+  if (t === 'phone') return phoneDialog();
   if (t === 'import') return importDialog();
   if (t === 'sketch') { setCenter('sketch'); skx.strokeStyle = '#2a2724'; skx.lineWidth = 4; skx.strokeRect(500, 300, 400, 500); skDirty = true; return; }
   if (t === 'sketchsend') {

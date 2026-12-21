@@ -2,11 +2,13 @@
 
 Serves the UI, keeps the asset library on disk, drives headless Blender, and
 hands revision jobs to whichever AI CLI the user picked (Claude Code / Codex).
-Only listens on 127.0.0.1.
+Only listens on 127.0.0.1. Paired phones use the separate, restricted server in beshy_phone.py.
 """
 import base64, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, time, traceback, uuid
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import beshy_phone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
@@ -1338,6 +1340,10 @@ def job_thread(job, payload, resume=False):
         log("job failed", job.id, traceback.format_exc())
     finally:
         job.ended = time.time()
+        try:
+            beshy_phone.job_ended(job)
+        except Exception:
+            log("phone notify failed", traceback.format_exc())
         for fn in ("job.json", "job_payload.json"):     # finished either way: nothing left to recover
             try:
                 os.remove(os.path.join(d, fn))
@@ -1645,6 +1651,8 @@ class H(BaseHTTPRequestHandler):
             if p == "/api/ping":
                 LAST_PING = time.time()
                 return self.send_json({"ok": True, "app": "beshy", "version": VERSION, "workspace": WORK})
+            if p == "/api/phone":
+                return self.send_json(beshy_phone.status(q.get("quick") != "1"))
             if p == "/api/state":
                 return self.send_json(public_state())
             if p == "/api/assets":
@@ -1690,6 +1698,15 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({"error": "forbidden"}, 403)
             p = urllib.parse.unquote(urllib.parse.urlparse(self.path).path)
             b = self.body()
+            if p == "/api/quit":
+                # A newer copy of Beshy was started and wants to take over. Never while work is running.
+                if busy() or SCAN.get("running"):
+                    return self.send_json({"ok": False})
+                log("asked to quit")
+                threading.Timer(0.3, self.server.shutdown).start()
+                return self.send_json({"ok": True})
+            if p.startswith("/api/phone/"):
+                return self.send_json(beshy_phone.desktop_post(p, b))
             return self.send_json(self.route_post(p, b))
         except Exception as e:
             log("POST error", self.path, traceback.format_exc())
@@ -1698,7 +1715,8 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-    def route_post(self, p, b):
+    @staticmethod
+    def route_post(p, b):
         if p == "/api/detect":
             _blender_info.clear()
             return public_state(force=True)
@@ -2094,19 +2112,42 @@ def open_window():
 
 
 def already_running():
+    """The version of the Beshy that already answers on this port, or ""."""
     try:
         with urllib.request.urlopen("http://127.0.0.1:%d/api/ping" % PORT, timeout=1.5) as r:
-            return json.loads(r.read().decode()).get("app") == "beshy"
+            d = json.loads(r.read().decode())
+            return (d.get("version") or "?") if d.get("app") == "beshy" else ""
+    except Exception:
+        return ""
+
+
+def take_over():
+    """Asks a running copy of another version to stop, so an update takes effect. False when it is busy or too old to know how."""
+    try:
+        r = urllib.request.Request("http://127.0.0.1:%d/api/quit" % PORT, b"{}", {"X-Beshy": "1", "Content-Type": "application/json"})
+        with urllib.request.urlopen(r, timeout=5) as f:
+            if not json.loads(f.read().decode()).get("ok"):
+                return False
     except Exception:
         return False
+    for _ in range(40):
+        time.sleep(0.25)
+        if not already_running():
+            return True
+    return False
+
+
+def busy():
+    return any(j.status in ("queued", "preparing", "agent", "exporting") for j in list(JOBS.values()))
 
 
 def idle_watch(httpd):
     """Quit a while after the window is closed, unless a job is still running."""
     while True:
         time.sleep(15)
-        busy = any(j.status in ("queued", "preparing", "agent", "exporting") for j in JOBS.values())
-        if not busy and not SCAN.get("running") and time.time() - LAST_PING > 120:
+        if beshy_phone.CFG["enabled"]:
+            continue    # phones need Beshy to stay up with its window closed
+        if not busy() and not SCAN.get("running") and time.time() - LAST_PING > 120:
             log("idle, exiting")
             httpd.shutdown()
             return
@@ -2114,7 +2155,8 @@ def idle_watch(httpd):
 
 def main():
     headless = "--no-window" in sys.argv
-    if already_running():
+    running = already_running()
+    if running and not (running != VERSION and take_over()):
         if not headless:
             open_window()
         return
@@ -2122,6 +2164,7 @@ def main():
     httpd = ThreadingHTTPServer(("127.0.0.1", PORT), H)
     log("Beshy server on", PORT, "workspace", WORK)
     threading.Thread(target=detect_all, daemon=True).start()
+    beshy_phone.init(sys.modules[__name__])
     recover_jobs()   # before serving, so a waiting window finds its jobs on the first reply
     if "--stay" not in sys.argv:
         threading.Thread(target=idle_watch, args=(httpd,), daemon=True).start()
