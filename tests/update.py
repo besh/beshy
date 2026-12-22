@@ -157,7 +157,14 @@ def main():
         f.write("keep me")
 
     if REAL:
-        u = call("/api/update/check", {}, 60)
+        for n in range(15):
+            try:
+                u = call("/api/update/check", {}, 60)
+                break
+            except urllib.error.HTTPError as x:      # test machines share addresses, so GitHub's hourly limit may be used up
+                u = {"state": x.read().decode("utf8", "replace")[:300], "kind": ""}
+                print("     GitHub check failed, trying again:", u["state"], flush=True)
+                time.sleep(60)
         if not check("GitHub's newest release is offered", u["state"] == "available" and u["kind"] == "app", u):
             return
         t = time.time()
