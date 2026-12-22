@@ -2,7 +2,7 @@
 
 The main server on 47810 can browse the disk, change settings and start programs, so it stays on 127.0.0.1 and is never
 exposed. This one serves a small app from web/m and a short list of calls: look at models, compare, approve, send notes,
-stop or retry a job. Everything except pairing needs the token a phone gets when it is paired.
+add or remove concept art, start a new model, stop or retry a job. Everything except pairing needs the token a phone gets when it is paired.
 
 Reach: `tailscale serve` forwards https://<this pc>.<tailnet>.ts.net to it (private to the user's own tailnet, never Funnel).
 Home Wi-Fi is a separate switch, off by default, and is plain http."""
@@ -321,6 +321,7 @@ def feed(since=""):
             for a in core.list_assets():
                 assets.append({"id": a["id"], "name": a["name"], "folder": a.get("folder") or "", "project": a.get("project") or "",
                                "status": a["status"], "statusText": a["statusText"], "approved": a.get("approved") or "",
+                               "refs": [f for f in a.get("refs") or [] if REF.fullmatch(f)],
                                "versions": [{"id": v["id"], "t": v.get("t", 0), "title": v.get("title") or "", "summary": plain(v.get("summary")),
                                              "created": v.get("created") or 0, "bytes": glb_size(a["id"], v["id"])} for v in a["versions"]]})
             body = {"assets": assets, "projects": [{"id": p["id"], "name": p["name"]} for p in core.load_projects()]}
@@ -335,14 +336,15 @@ def feed(since=""):
 
 def ai_options():
     """The subscriptions that are ready, and the model and effort a revision would use by default."""
-    out = {"providers": [], "current": None}
+    out = {"providers": [], "current": None, "build": None}
     for p in core.public_state()["providers"]:
         if p.get("installed") and p.get("loggedIn"):
             out["providers"].append({"id": p["id"], "name": p["name"], "models": [{"id": m["id"], "label": m["label"]} for m in p["models"]],
                                      "efforts": p["efforts"], "effortsByModel": p.get("effortsByModel") or {}})
     try:
-        p, model, effort = core.resolve_task("revise")
-        out["current"] = {"provider": p["id"], "model": model, "effort": effort}
+        for key, task in (("current", "revise"), ("build", "sketch")):
+            p, model, effort = core.resolve_task(task)
+            out[key] = {"provider": p["id"], "model": model, "effort": effort}
     except RuntimeError as e:
         out["error"] = str(e)
     return out
@@ -352,6 +354,47 @@ def num3(v):
     if not isinstance(v, list) or len(v) != 3:
         raise RuntimeError("bad coordinates")
     return [float(x) for x in v]
+
+
+REF = re.compile(r"[\w\-]+(?:\.[\w\-]+)*\.(?:png|jpg|jpeg|webp)")
+MAX_REFS = 12
+
+
+def picture(data):
+    """A picture from the phone, checked to really be one: the type it claims has to match how the file starts."""
+    m = re.match(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]{16,})$", str(data or ""))
+    raw = base64.b64decode(m.group(2)[:16]) if m else b""
+    if not raw.startswith({"png": b"\x89PNG", "jpeg": b"\xff\xd8\xff", "webp": b"RIFF"}[m.group(1)] if m else b"-"):
+        raise RuntimeError("That picture could not be read. Use a PNG, JPEG or WebP.")
+    return str(data)
+
+
+def clean_ai(ai):
+    if not ai:
+        return None
+    p = next((x for x in ai_options()["providers"] if x["id"] == ai.get("provider")), None)
+    if not p or ai.get("model") not in [m["id"] for m in p["models"]]:
+        raise RuntimeError("That model is not available on your computer any more. Pick another.")
+    return {"provider": p["id"], "model": ai["model"], "effort": str(ai.get("effort") or "")[:20]}
+
+
+def clean_new(b):
+    """The payload for a new model, rebuilt from known fields only."""
+    text = lambda k, n: str(b.get(k) or "").strip()[:n]
+    amount = lambda k: max(-1, min(100, int(b[k]))) if str(b.get(k) or "").lstrip("-").isdigit() else -1
+    views = {k: picture(v) for k, v in (b.get("views") or {}).items() if k in ("front", "side", "back", "top") and v}
+    out = {"name": text("name", 80) or "New model", "folder": "", "project": text("project", 60), "height": text("height", 12), "prompt": text("prompt", 4000),
+           "sketch": picture(b["sketch"]) if b.get("sketch") else None, "views": views, "refs": [picture(r) for r in (b.get("refs") or [])[:6]],
+           "ai": clean_ai(b.get("ai")), "from": "phone"}
+    if not (out["prompt"] or out["sketch"] or views or out["refs"]):
+        raise RuntimeError("Describe what to build, draw it, or add concept art first.")
+    if out["project"] and out["project"] not in [p["id"] for p in core.load_projects()]:
+        out["project"] = ""
+    if b.get("like"):
+        out["like"] = [{"asset": str(x.get("asset") or ""), "version": str(x.get("version") or "")} for x in b["like"][:3]]
+    else:
+        out.update(style=text("style", 1000), bevel=amount("bevel"), detail=amount("detail"))
+    return out
 
 
 def clean_revision(aid, b):
@@ -376,12 +419,7 @@ def clean_revision(aid, b):
     instruction = str(b.get("instruction") or "")[:4000]
     if not shots or not (notes or instruction.strip()):
         raise RuntimeError("Mark something or write a note first.")
-    ai = b.get("ai") or None
-    if ai:
-        p = next((x for x in ai_options()["providers"] if x["id"] == ai.get("provider")), None)
-        if not p or ai.get("model") not in [m["id"] for m in p["models"]]:
-            raise RuntimeError("That model is not available on your computer any more. Pick another.")
-        ai = {"provider": p["id"], "model": ai["model"], "effort": str(ai.get("effort") or "")[:20]}
+    ai = clean_ai(b.get("ai"))
     return {"base": base, "kind": "revise", "recipe": {"pass": "notes"}, "shots": shots, "notes": notes, "instruction": instruction,
             "preserve": [], "ai": ai, "from": "phone"}
 
@@ -606,6 +644,9 @@ class P(BaseHTTPRequestHandler):
         if m:
             return self.file(os.path.join(core.version_dir(m.group(1), m.group(2)), m.group(3)),
                              "private, max-age=31536000, immutable" if "t" in q else "")
+        m = re.fullmatch(r"/files/([a-z0-9\-]+)/refs/([^/\\]+)", p)
+        if m and REF.fullmatch(m.group(2)):
+            return self.file(os.path.join(core.asset_dir(m.group(1)), "refs", m.group(2)), "private, max-age=86400")
         return self.json({"error": "not found"}, 404)
 
     def post(self, p, q):
@@ -651,7 +692,11 @@ class P(BaseHTTPRequestHandler):
             _FEED["t"] = 0
             core.H.route_post(p, {})
             return self.json({"ok": True})
-        m = re.fullmatch(r"/api/assets/([a-z0-9\-]+)/(update|revise)", p)
+        if p == "/api/new":
+            r = core.H.route_post("/api/assets/sketch", clean_new(b))
+            _FEED["t"] = 0
+            return self.json({"job": r["job"]["id"], "asset": r["asset"]})
+        m = re.fullmatch(r"/api/assets/([a-z0-9\-]+)/(update|revise|refs|refs/delete)", p)
         if m:
             aid = m.group(1)
             if not os.path.isdir(core.asset_dir(aid)):
@@ -660,6 +705,15 @@ class P(BaseHTTPRequestHandler):
             if m.group(2) == "update":
                 core.H.route_post(p, {k: str(b[k]) for k in ("seen", "approved") if k in b})
                 return self.json({"ok": True})
+            if m.group(2) == "refs":
+                if len((core.load_asset(aid) or {}).get("refs") or []) >= MAX_REFS:
+                    raise RuntimeError("This model already has %d pictures. Remove one first." % MAX_REFS)
+                a = core.H.route_post(p, {"image": picture(b.get("image")), "sketch": bool(b.get("sketch"))})["asset"]
+                return self.json({"refs": a["refs"]})
+            if m.group(2) == "refs/delete":
+                if not REF.fullmatch(str(b.get("name") or "")):
+                    raise RuntimeError("no such picture")
+                return self.json({"refs": core.H.route_post(p, {"name": b["name"]})["asset"]["refs"]})
             job = core.H.route_post(p, clean_revision(aid, b))["job"]
             return self.json({"job": job["id"], "version": job["version"]})
         return self.json({"error": "not found"}, 404)

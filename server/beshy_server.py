@@ -506,12 +506,12 @@ def save_data_url(data_url, path):
     return m.group(1)
 
 
-def add_ref(aid, data_url, name=""):
+def add_ref(aid, data_url, sketch=False):
     rd = os.path.join(asset_dir(aid), "refs")
     os.makedirs(rd, exist_ok=True)
     m = re.match(r"data:image/(\w+);", data_url or "")
     ext = {"jpeg": "jpg"}.get(m.group(1), m.group(1)) if m else "png"
-    fn = "ref_%s.%s" % (time.strftime("%m%d%H%M%S") + uuid.uuid4().hex[:3], ext)
+    fn = "%s_%s.%s" % ("sketch_" + sketch if isinstance(sketch, str) else "sketch" if sketch else "ref", time.strftime("%m%d%H%M%S") + uuid.uuid4().hex[:3], ext)
     save_data_url(data_url, os.path.join(rd, fn))
     return fn
 
@@ -1047,7 +1047,9 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
         L.append("- `input/shot_%d_annotated.png` - the artist's viewport with their red numbered markup drawn on it." % i)
         L.append("- `input/shot_%d_clean.png` - the same camera without markup." % i)
     for fn in refs:
-        L.append("- `input/%s` - reference / concept art. This is the target look." % fn)
+        L.append("- `input/%s` - %s" % (fn, "a sketch the artist drew of what they want. Match its shapes and proportions; handwritten words and "
+                                        "arrows on it are instructions, not geometry." if fn.startswith("sketch_") else
+                                        "reference / concept art. This is the target look."))
     L += ["", "Look at every image above before you change anything.", ""]
     sect = task_section(kind, payload, base_meta.get("stats"))
     if sect:
@@ -1165,6 +1167,8 @@ def write_sketch_brief(d, asset, payload, blender, ver):
     refs = []
     rd = os.path.join(asset_dir(asset["id"]), "refs")
     for fn in asset.get("refs", []):
+        if fn.startswith("sketch_"):
+            continue        # the same drawings as sketch.png and the views
         shutil.copy2(os.path.join(rd, fn), os.path.join(inp, fn))
         refs.append(fn)
     L = ["# Beshy sketch-to-model brief", "",
@@ -1184,7 +1188,7 @@ def write_sketch_brief(d, asset, payload, blender, ver):
             L.append("- `input/view_%s.png` - the artist's flat drawing of the %s view of the same object." % (k, label))
     if views:
         L += ["", "## Matching the drawn views",
-              "The view drawings are orthographic outlines of one object. Build so that each matches: after blocking the model in, render "
+              "The view drawings are orthographic outlines of one object. Red arrows and handwritten words on them are instructions, not geometry. Build so that each matches: after blocking the model in, render "
               "the same views with the Beshy tool (%s) and compare outline, proportions and where parts sit against each drawing. "
               "Where two drawings disagree, trust the front view for widths and heights and the side view for depths, and say so in the summary."
               % ", ".join(views)]
@@ -1916,7 +1920,10 @@ class H(BaseHTTPRequestHandler):
             aid = new_asset(name, b.get("folder", ""), "sketch", str(b.get("project") or ""))
             try:
                 if b.get("sketch"):
-                    add_ref(aid, b["sketch"])
+                    add_ref(aid, b["sketch"], True)
+                for k, view in (b.get("views") or {}).items():      # kept with the model, so later revisions see them too
+                    if view and re.fullmatch(r"front|side|back|top", k):
+                        add_ref(aid, view, k)
                 for r in b.get("refs") or []:
                     add_ref(aid, r)
                 job = start_job("sketch", aid, b, "Building " + name)
@@ -1987,7 +1994,7 @@ class H(BaseHTTPRequestHandler):
             shutil.rmtree(ad, ignore_errors=True)
             return {"ok": True}
         if rest == "/refs":
-            add_ref(aid, b["image"])
+            add_ref(aid, b["image"], bool(b.get("sketch")))
             return {"asset": load_asset(aid)}
         if rest == "/refs/delete":
             fn = os.path.basename(b["name"])

@@ -154,6 +154,34 @@ def main():
             check("keeps the Mac awake", until(lambda: "caffeinate" in subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True).stdout, 8))
         if os.environ.get("SMOKE_STARTUP"):
             check("start at sign-in, on and off", p.get("startup") is True and call("/api/phone/set", {"startup": False}).get("startup") is False)
+        # What a paired phone or tablet can do: pictures on a model, and a new model from drawings.
+        base = "http://127.0.0.1:%d" % PHONE
+        dot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        check("an unpaired phone is refused", call("/api/new", {"prompt": "x"}, base).get("http") == 401 and call("/api/assets/%s/refs" % aid, {"image": dot}, base).get("http") == 401)
+        code = call("/api/phone/pair", {})["pair"]["code"]
+        with urllib.request.urlopen(urllib.request.Request(base + "/api/pair", json.dumps({"code": code, "name": "Test"}).encode(), {"X-Beshy": "1"}), timeout=10) as f:
+            cookie = f.headers["Set-Cookie"].split(";")[0]
+
+        def phone(path, body=None):
+            r = urllib.request.Request(base + path, None if body is None else json.dumps(body).encode(), {"X-Beshy": "1", "Cookie": cookie})
+            try:
+                with urllib.request.urlopen(r, timeout=60) as f:
+                    return json.loads(f.read()) if "json" in f.headers["Content-Type"] else {"size": f.headers["Content-Length"]}
+            except urllib.error.HTTPError as e:
+                return {"error": e.read().decode("utf8", "replace"), "http": e.code}
+        refs = phone("/api/assets/%s/refs" % aid, {"image": dot, "sketch": True}).get("refs") or [""]
+        feed = next(x for x in phone("/api/feed")["assets"] if x["id"] == aid)
+        check("a phone adds a sketch", refs[0].startswith("sketch_") and feed["refs"] == refs and "size" in phone("/files/%s/refs/%s" % (aid, refs[0])), refs)
+        check("only real pictures are accepted", "http" in phone("/api/assets/%s/refs" % aid, {"image": "data:image/png;base64," + "QUJD" * 9}))
+        check("a phone removes it", phone("/api/assets/%s/refs/delete" % aid, {"name": refs[0]}).get("refs") == [])
+        check("an empty new model is refused", "http" in phone("/api/new", {"name": "Empty"}))
+        r = phone("/api/new", {"name": "Drawn", "prompt": "GO SLOW", "sketch": dot, "views": {"side": dot}, "refs": [dot], "ai": {"provider": "claude", "model": "claude-haiku-5-5", "effort": "low"}})
+        inp = os.path.join(WORK, "assets", r.get("asset", "none"), "versions", "V01", "input")
+        got = until(lambda: {"sketch.png", "view_side.png"} <= set(os.listdir(inp)) and sorted(os.listdir(inp)), 60) or []
+        check("a phone starts a new model from drawings", len([x for x in got if x.startswith("ref_")]) == 1, r if "error" in r else got)
+        until(lambda: os.path.exists(os.path.join(inp, "..", "slow.pid")), 60)
+        phone("/api/jobs/%s/cancel" % r.get("job"), {})
+        check("a stopped new model leaves nothing behind", until(lambda: not os.path.isdir(os.path.join(WORK, "assets", r.get("asset", "none"))), 30))
         p = call("/api/phone/set", {"awake": False, "wifi": True})
         check("rebinds for Wi-Fi", not p.get("error") and p.get("wifi"), p.get("error"))
         sys.path.insert(0, os.path.join(ROOT, "server"))

@@ -1,6 +1,6 @@
 // Beshy phone service worker: opens the app when the computer is unreachable, and shows notifications.
-const SHELL = 'beshy-shell-1';
-const FILES = ['/', '/m/m.css', '/m/m.js', '/view.js', '/vendor/three.module.js', '/vendor/GLTFLoader.js', '/vendor/OrbitControls.js',
+const SHELL = 'beshy-shell-2';
+const FILES = ['/', '/m/m.css', '/m/m.js', '/m/pad.js', '/view.js', '/vendor/three.module.js', '/vendor/GLTFLoader.js', '/vendor/OrbitControls.js',
   '/vendor/RoomEnvironment.js', '/vendor/BufferGeometryUtils.js', '/m/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });

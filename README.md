@@ -98,12 +98,16 @@ Claude Code or Codex installed and signed in.
   version when you come back to its window.
 - Drag a model file onto the window to import it.
 
-## On your phone
+## On your phone or tablet
 
 ![Beshy on a phone: review, compare, mark up](docs/phone.png)
 
+![Beshy on a tablet: drawing the front view of a new model](docs/tablet.png)
+
 Set it up the first time Beshy starts, or any time with the phone button (top right), to review, compare, approve and send notes from a phone. The computer does the work,
-so it has to be on. Nothing outside the computer can reach Beshy until you turn **Phone access** on.
+so it has to be on. You can also draw: start a new model from sketches (front, side, back and top views), concept art or a description, add photos and sketches
+to an existing model, and draw on top of a picture. A tablet held sideways gets a bigger layout with more controls, and a pencil works with pressure:
+the pencil draws while fingers zoom the paper or turn the model. Nothing outside the computer can reach Beshy until you turn **Phone access** on.
 
 1. **Tailscale** (recommended): install [Tailscale](https://tailscale.com/download) on the computer and the phone, sign in to
    both with the same account, then press **Connect**. The phone gets a private https address that works anywhere.
@@ -111,8 +115,8 @@ so it has to be on. Nothing outside the computer can reach Beshy until you turn 
 2. Press **Pair a phone** and scan the code with the phone's camera. On an iPhone, add the page to the Home Screen first
    and pair from there by typing the number; notifications only work that way.
 
-A phone is a separate, much smaller door: it can look at models, approve, send notes, and stop or retry jobs. It cannot browse
-the computer, change settings, import, export or delete. Still, notes start an AI agent that has full access to the computer, so
+A phone is a separate, much smaller door: it can look at models, approve, send notes, add or remove concept art, start new models, and stop or retry jobs.
+It cannot browse the computer, change settings, import, export or delete models. Still, notes start an AI agent that has full access to the computer, so
 pair only phones you trust, and remove a lost one from the same dialog. Tailscale carries the traffic; Beshy never turns on
 Funnel, which would make the address public. Notifications pass through Apple, Google or Microsoft as an empty
 "something happened"; the phone then asks your computer what it was.

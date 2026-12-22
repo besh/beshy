@@ -21,7 +21,7 @@
   <header class="bar">
     <button class="ib" id="vBack" aria-label="Back"></button>
     <div class="g vt"><b id="vName"></b><label class="vsel"><span id="vVer"></span><select id="vPick" aria-label="Version"></select></label></div>
-    <div class="seg" id="vSeg"><button data-t="3d">3D</button><button data-t="cmp">Compare</button></div>
+    <div class="seg" id="vSeg"><button data-t="3d">3D</button><button data-t="cmp">Compare</button><button data-t="mark" class="w">Mark up</button></div>
     <button class="ib" id="vUndo" aria-label="Undo last mark" hidden></button>
   </header>
   <div class="stage" id="stage">
@@ -29,10 +29,12 @@
     <div id="wipe" class="wipe" hidden><label class="pill l"><span id="wL"></span><select id="wPick" aria-label="Version to compare with"></select></label><span class="pill r" id="wR"></span><div id="wGrab" class="wgrab" role="slider" tabindex="0" aria-label="Compare position" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>
     <div id="vLoad" class="vload" hidden></div>
     <div id="drawSeg" class="seg floatseg" hidden><button data-d="draw">Draw</button><button data-d="turn">Turn</button></div>
+    <div id="vTools" class="vtools w"></div>
     <button id="vFrame" class="ib float" aria-label="Fit the model"></button>
   </div>
   <section class="sheet" id="sheet"></section>
 </div>
+<div id="pad" class="pad" hidden></div>
 <div id="dlg" class="dlg" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="/m/m.js"></script>

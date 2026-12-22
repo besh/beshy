@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Beshy",
   "short_name": "Beshy",
-  "description": "Review 3D models and send notes to your PC.",
+  "description": "Draw, review and mark up 3D models your computer builds.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
