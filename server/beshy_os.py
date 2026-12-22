@@ -173,8 +173,12 @@ def open_window(url):
     b, args = _browser(), ["--app=" + url, "--window-size=1680,1000"]
     if b and MAC:
         # -n hands the arguments to a browser that is already open, too.
-        if subprocess.run(["/usr/bin/open", "-na", b, "--args"] + args, capture_output=True).returncode == 0:
-            return
+        p = subprocess.Popen(["/usr/bin/open", "-na", b, "--args"] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if p.wait(5) == 0:
+                return
+        except subprocess.TimeoutExpired:
+            return      # macOS is asking the user about a browser that was never opened before
     elif b:
         subprocess.Popen([b] + args, creationflags=NOWIN)
         return

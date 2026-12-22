@@ -56,6 +56,9 @@ def server_pids():
     return sh("pgrep", "-f", "beshy_server.py").stdout.split()
 
 
+# A Chrome nobody has opened yet makes macOS ask first, and nobody is there to answer on a test machine.
+sh("xattr", "-dr", "com.apple.quarantine", "/Applications/Google Chrome.app")
+
 # ---- open it, like a double click
 r = sh("open", APP)
 check("the app opens", r.returncode == 0, r.stderr)
@@ -71,7 +74,7 @@ check("the server outlives the launcher", len(server_pids()) == 1, server_pids()
 
 # ---- a second click opens another window, not another server
 sh("open", APP)
-time.sleep(5)
+time.sleep(12)
 check("opening it again keeps one server", len(server_pids()) == 1, server_pids())
 
 # ---- with a model in it, in Safari (what is used when neither Chrome nor Edge is installed)
@@ -82,11 +85,16 @@ sh(blender, "-b", "--factory-startup", "--python-expr",
 a = call("/api/assets/import", {"path": glb, "name": "Monkey", "folder": "Test"})
 call("/api/settings", {"onboarded": True})
 aid = (a.get("asset") or a)["id"]
-drv = subprocess.Popen(["safaridriver", "-p", "4799"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+drv = subprocess.Popen(["safaridriver", "-p", "4799"])
 sid = ""
 try:
-    time.sleep(2)
     W = "http://127.0.0.1:4799"
+    for _ in range(40):
+        try:
+            call("/status", base=W, timeout=5)
+            break
+        except OSError:
+            time.sleep(1)
     s = call("/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}}, base=W)["value"]
     sid = "/session/" + s["sessionId"]
     call(sid + "/window/rect", {"width": 1600, "height": 950}, base=W)
@@ -121,7 +129,7 @@ print(plistlib.load(open(plist, "rb")))
 r = sh("launchctl", "bootstrap", "gui/%d" % os.getuid(), plist)
 check("starts at sign-in", up(), r.stderr)
 time.sleep(4)
-check("and keeps running", len(server_pids()) == 1)
+check("and keeps running", len(server_pids()) == 1, server_pids())
 check("switch off again", call("/api/phone/set", {"startup": False}).get("startup") is False and not os.path.exists(plist))
 sh("launchctl", "bootout", "gui/%d/io.github.besh.beshy" % os.getuid())
 
