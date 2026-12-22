@@ -299,3 +299,5 @@ input[type=range] { accent-color: var(--acc); width: 110px; }
 .pairbox { display: flex; gap: 18px; align-items: center; background: var(--panel2); border-radius: 12px; padding: 14px; margin-top: 12px; }
 .qr { width: 190px; flex: none; background: #fff; border-radius: 10px; overflow: hidden; line-height: 0; } .qr svg { width: 100%; height: auto; }
 .paircode { font-size: 30px; font-weight: 700; letter-spacing: 2px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.like { display: flex; align-items: center; gap: 10px; background: var(--panel2); border-radius: 8px; padding: 6px; margin-bottom: 6px; }
+.like img { width: 54px; height: 54px; object-fit: cover; border-radius: 6px; } .like b, .like small { display: block; } .like small { color: var(--dim); }

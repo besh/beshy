@@ -1355,6 +1355,7 @@ function versionMenu(vid) {
     <div class="dbody">${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
     <div class="menu"><button class="btn" data-m="export">${ic('download')} Export this version...</button>
       ${v.rerun ? `<button class="btn" data-m="rerun" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} Run this brief again as a new version</button>` : ''}
+      <button class="btn" data-m="like">${ic('plus')} New model in this style...</button>
       <button class="btn" data-m="open">${ic('cube')} Open in Blender</button>
       <button class="btn" data-m="refresh">${ic('undo')} Reload after editing in Blender</button>
       <button class="btn" data-m="reveal">${ic('folder')} Show files</button>
@@ -1366,6 +1367,7 @@ function versionMenu(vid) {
     closeModal();
     try {
       if (act === 'export') return exportDialog(vid);
+      if (act === 'like') { SK.like = []; addLike(a, vid); SK.name = ''; SK.prompt = ''; SK.folder = a.folder || ''; setCenter('sketch'); return $('[data-sk=name]').focus(); }
       if (act === 'rerun') { const j = await api(`/api/assets/${a.id}/versions/${vid}/rerun`, { ai: aiPayload(v.kind) }); toast('Running the same brief again. It lands as a new version.'); return watchJob(j.job); }
       if (act === 'open') { await api(`/api/assets/${a.id}/versions/${vid}/open`, {}); return toast(`Opening ${vid} in Blender. Save there and Beshy picks the change up when you come back.`); }
       if (act === 'reveal') return api(`/api/assets/${a.id}/versions/${vid}/reveal`, {});
@@ -1448,6 +1450,25 @@ function renderShots() {
 // ------------------------------------------------------------------ sketch to model
 const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.getItem('beshy.style') || '',
   bevel: localStorage.getItem('beshy.bevel') || '45', detail: localStorage.getItem('beshy.detail') || '60', palette: JSON.parse(localStorage.getItem('beshy.palette') || '[]') };
+SK.like = [];       // models whose style the next build should match: [{ asset, version }]
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'skLike' || !e.target.value) return;
+  const a = S.assets.find((x) => x.id === e.target.value);
+  if (a) addLike(a, a.versions.some((v) => v.id === a.approved) ? a.approved : a.versions[a.versions.length - 1].id);
+  renderRight();
+});
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-likedel]'); if (b) { SK.like.splice(+b.dataset.likedel, 1); renderRight(); } });
+function addLike(a, version) { SK.like = SK.like.filter((x) => x.asset !== a.id).concat({ asset: a.id, version }).slice(-3); }
+function likeField() {
+  const pid = curProject(), taken = SK.like.map((x) => x.asset), byFolder = {};
+  for (const a of S.assets) if (a.versions.length && !taken.includes(a.id) && (!pid || a.project === pid)) (byFolder[a.folder || ''] ||= []).push(a);
+  const chips = SK.like.map((x, i) => {
+    const a = S.assets.find((y) => y.id === x.asset), v = a && a.versions.find((y) => y.id === x.version);
+    return v ? `<div class="like"><img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span class="grow"><b>${esc(a.name)}</b><small>${v.id}</small></span><button class="iconbtn" data-likedel="${i}" title="Remove">${ic('x')}</button></div>` : '';
+  }).join('');
+  return `<div class="field"><span>Match the style of (optional)</span>${chips}${SK.like.length < 3 ? `<select id="skLike"><option value="">${SK.like.length ? 'Add another model...' : 'Pick one of your models...'}</option>${Object.keys(byFolder).sort().map((f) => `<optgroup label="${esc(f || 'No folder')}">${byFolder[f].map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</optgroup>`).join('')}</select>` : ''}
+    ${SK.like.length ? '<small class="dim" style="display:block;margin-top:6px">A new, different object that looks like part of the same set. Its proportions, edges, materials and level of detail come from here.</small>' : ''}</div>`;
+}
 const savePalette = () => localStorage.setItem('beshy.palette', JSON.stringify(SK.palette));
 const sk = $('#sketchCanvas'), skx = sk.getContext('2d');
 let skTool = 'pencil', skDirty = false, skDown = null, skView = 'main';
@@ -1514,15 +1535,16 @@ function renderSketchPanel() {
       <label class="field"><span>Folder (optional)</span><input data-sk="folder" value="${esc(SK.folder)}" list="folders" placeholder="Gear" spellcheck="false"><datalist id="folders">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
       <label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
       <label class="field"><span>What is it?</span><textarea data-sk="prompt" rows="4" placeholder="A chunky handheld rescue radio with an orange push-to-talk button and a rubber bumper." spellcheck="false">${esc(SK.prompt)}</textarea></label>
+      ${likeField()}
       <div class="field"><span>Concept art (optional, up to 6 images)</span></div>
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${skRefs.map((r, i) => `<span style="position:relative"><img src="${r.data}" title="${esc(r.name)}" style="width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line)"><button class="iconbtn" data-skrefdel="${i}" title="Remove" style="position:absolute;top:0;right:0;background:var(--panel)">&times;</button></span>`).join('')}
         ${skRefs.length < 6 ? '<button class="btn small" id="skRefAdd" style="height:64px">Add image</button>' : ''}<input type="file" id="skRefFile" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
-      <label class="field"><span>Art style (remembered)</span><textarea data-sk="style" rows="3" placeholder="Stylised, chunky, bevelled forms; matte painted plastic..." spellcheck="false">${esc(SK.style)}</textarea></label>
+      ${SK.like.length ? '' : `<label class="field"><span>Art style (remembered)</span><textarea data-sk="style" rows="3" placeholder="Stylised, chunky, bevelled forms; matte painted plastic..." spellcheck="false">${esc(SK.style)}</textarea></label>
       <label class="field"><span>Corner radius</span><input type="range" min="0" max="100" data-sk="bevel" value="${esc(SK.bevel)}"></label><div class="rangelbl"><span>sharp</span><span>soft</span></div>
       <label class="field" style="margin-top:8px"><span>Level of detail</span><input type="range" min="0" max="100" data-sk="detail" value="${esc(SK.detail)}"></label><div class="rangelbl"><span>blockout</span><span>fully detailed</span></div>
       <div class="field" style="margin:8px 0 4px"><span>Palette (optional)</span></div>
       <div class="pal">${SK.palette.map((c, i) => `<span class="sw"><input type="color" data-pal="${i}" value="${esc(c)}"><button data-paldel="${i}" title="Remove">×</button></span>`).join('')}
-        <button class="btn small" id="palAdd" ${SK.palette.length >= 8 ? 'disabled' : ''}>${ic('plus')} Colour</button></div>
+        <button class="btn small" id="palAdd" ${SK.palette.length >= 8 ? 'disabled' : ''}>${ic('plus')} Colour</button></div>`}
       <button class="btn primary big" id="btnBuild" ${busy ? 'disabled' : ''}>${ic('spark')} Build model</button>
       ${aiPicker('sketch', false)}</div>`;
   renderJob();
@@ -1531,8 +1553,8 @@ async function sendSketch() {
   skStash();
   if (!SK.prompt.trim() && !Object.keys(skStore).length && !skRefs.length) return toast('Describe what to build, add concept art, or draw a sketch first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: curProject(), height: SK.height.trim(), prompt: SK.prompt, style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette, sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), refs: skRefs.map((r) => r.data), ai: aiPayload('sketch') });
-  skRefs.length = 0;
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: curProject(), height: SK.height.trim(), prompt: SK.prompt, ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), refs: skRefs.map((r) => r.data), ai: aiPayload('sketch') });
+  skRefs.length = 0; SK.like = [];
   toast('Building. This usually takes several minutes.');
   await refreshAssets();
   watchJob(j.job);

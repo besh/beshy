@@ -1094,6 +1094,56 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
         f.write("\n".join(L + project_style_lines(asset, inp)))
 
 
+def like_models(payload):
+    """The existing models a new one should look like it belongs with: [(asset, version id)], at most 3."""
+    out = []
+    for x in (payload.get("like") or [])[:3]:
+        aid, vid = str(x.get("asset") or ""), str(x.get("version") or "")
+        a = load_asset(aid) if re.fullmatch(r"[a-z0-9\-]+", aid) else None
+        if not a or vid not in [v["id"] for v in a["versions"]]:
+            raise RuntimeError("The model to match the style of is no longer in the library. Pick another.")
+        out.append((a, vid))
+    return out
+
+
+def style_model_lines(d, payload):
+    """Copies the style models into the job folder with pictures of them, and says how to use them."""
+    L = []
+    for i, (a, vid) in enumerate(like_models(payload), 1):
+        sd = os.path.join(d, "input", "style_model_%d" % i)
+        os.makedirs(sd, exist_ok=True)
+        blend = os.path.join(sd, "model.blend")
+        shutil.copy2(os.path.join(version_dir(a["id"], vid), "model.blend"), blend)
+        for clay in (0, 1):
+            blender_run(blend, "views", {"out": sd, "views": "three_quarter,right,front", "size": 1000, "clay": clay})
+        st = next(v for v in a["versions"] if v["id"] == vid).get("stats") or {}
+        facts = []
+        if st.get("triangles"):
+            facts.append("%d triangles" % st["triangles"])
+        if st.get("size"):
+            facts.append("%s m" % " x ".join("%.3g" % n for n in st["size"]))
+        L.append("- `input/style_model_%d/model.blend` - **%s**%s. Pictures of it, lit and in clay (`*_clay.png`), are in the same folder."
+                 % (i, a["name"], " (" + ", ".join(facts) + ")" if facts else ""))
+    if not L:
+        return []
+    return ["", "## Match the style of " + ("this model" if len(L) == 1 else "these models")] + L + ["",
+            "The new model is a DIFFERENT object that has to look like the same artist made it for the same set. Before you build, look at "
+            "every picture, then open the style model in headless Blender and measure what makes its look. Write the numbers down for "
+            "yourself and use them:",
+            "- how far proportions are exaggerated compared with the real thing (which parts are fattened, shortened or enlarged, and by how much);",
+            "- bevel widths and corner roundness relative to the size of the part, and how thick thin things are allowed to be;",
+            "- how dense the small detail is, what kind it is (screws, grooves, vents, wear) and where flat areas are left calm;",
+            "- its materials: base colours, roughness, metallic, and any procedural or painted texture. Reuse its materials where the new "
+            "object has the same kind of surface (append them from that file), and add new ones in the same family where it does not;",
+            "- scale, which way it faces, where its origin sits, object naming, and roughly its triangle count. Follow the same conventions, "
+            "also where they differ from the general rules further down.", "",
+            "What NOT to take: its design. Do not start from its mesh, edit it into the new object or copy its silhouette and parts. The "
+            "new object must be recognisable at a glance as what it is, by its own real-world shape and signature features. If you know "
+            "the real thing, list the features that identify it first and make sure each one reads.", "",
+            "Check at the end: render the new model from the same views and put them beside the style model's pictures. They should look like "
+            "a set, and nobody should mistake one for the other. Never save over the style model."]
+
+
 def write_sketch_brief(d, asset, payload, blender, ver):
     inp = os.path.join(d, "input")
     os.makedirs(inp, exist_ok=True)
@@ -1135,6 +1185,7 @@ def write_sketch_brief(d, asset, payload, blender, ver):
     L += ["", "## What to build", (payload.get("prompt") or "").strip() or "The object shown in the sketch."]
     if payload.get("height"):
         L.append("\nOverall height: about %s cm (model it at real scale; 1 Blender unit = 1 m)." % payload["height"])
+    L += style_model_lines(d, payload)
     style = []
     if (payload.get("style") or "").strip():
         style.append(payload["style"].strip())
@@ -1848,6 +1899,7 @@ class H(BaseHTTPRequestHandler):
             return {"ok": True}
         if p == "/api/assets/sketch":
             name = (b.get("name") or "").strip() or "New model"
+            like_models(b)      # a readable error now, before an empty asset exists
             aid = new_asset(name, b.get("folder", ""), "sketch", str(b.get("project") or ""))
             try:
                 if b.get("sketch"):

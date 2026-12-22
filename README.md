@@ -84,6 +84,8 @@ Claude Code or Codex installed and signed in.
 - **Reference**: drop or paste concept art. The AI sees it, and you can overlay it on the viewport.
 - **New** (was Sketch): start a model from a description, concept art, a sketch, or any mix; set corner roundness, detail and palette,
   and get a first version built from nothing, as one welded, watertight mesh with a material slot per colour.
+- **Match the style of** (New page, or *New model in this style...* in a version's menu): pick up to three of your models and the
+  new one is built as a different object from the same set, taking its proportions, edges, materials and detail level from them.
 - **Export** writes FBX, GLB, OBJ, STL, a `.blend` or a turntable MP4 to any folder, optionally with LOD files at 50%, 25% and 12%.
 - **Turntable** (R, or the spin button) orbits the model in the viewport.
 - **Open in Blender** opens the selected version's `.blend` for hand edits. Beshy reloads the
