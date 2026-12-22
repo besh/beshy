@@ -29,6 +29,10 @@ The highest-numbered version is the newest. Never edit files under `versions/`; 
 | `POST /api/assets/<id>/versions/add` `{"path", "base", "by", "summary"}` | Register a model file as the next version of an asset. Use this to return work. |
 | `POST /api/assets/<id>/versions/<V>/export` `{"format", "dir", "name", "overwrite", "lods"}` | Write `fbx`, `glb`, `obj`, `stl`, `blend` or a turntable `mp4` into a folder. `lods: [50, 25, 12]` adds `_LOD1..3` files. |
 | `POST /api/assets/<id>/versions/<V>/check` `{}` | Mesh health report (stray geometry, flipped faces, duplicates, missing UVs). |
+| `GET /api/setcheck?project=<id>&folder=<name>&budget=<triangles>` | Compares the newest version of every model in a project (all are optional). `models[]` holds `facts` (size, triangles, materials, colours, UVs, ground offset) and `issues` (`key`, `level`, `text`, `fix`). No AI, no Blender. Run it after adding models. |
+| `POST /api/assets/sketch` `{"name", "prompt", "height", "folder", "project", "like"}` | Have Beshy's own AI build a new model. `height` is in cm, `like` is up to three `{"asset", "version"}` to match the style of. Uses the artist's subscription, so ask first. |
+
+Assets with a `vary` record whose `kept` is false are variations the artist is still choosing from. Leave them alone.
 
 Model files can be `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Use forward slashes in JSON paths.
 

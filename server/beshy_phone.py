@@ -319,6 +319,8 @@ def feed(since=""):
         if time.time() - _FEED["t"] > 2 or not _FEED["body"]:
             assets = []
             for a in core.list_assets():
+                if core.beshy_sets.hidden(a):
+                    continue
                 assets.append({"id": a["id"], "name": a["name"], "folder": a.get("folder") or "", "project": a.get("project") or "",
                                "status": a["status"], "statusText": a["statusText"], "approved": a.get("approved") or "",
                                "refs": [f for f in a.get("refs") or [] if REF.fullmatch(f)],
@@ -329,7 +331,7 @@ def feed(since=""):
             _FEED.update(t=time.time(), body=body)
         body = _FEED["body"]
     recent = time.time() - 86400
-    jobs = [job_view(j) for j in list(core.JOBS.values()) if j.status in LIVE or (j.status == "error" and (j.ended or 0) > recent)]
+    jobs = [job_view(j) for j in list(core.JOBS.values()) if j.kind != "setcheck" and (j.status in LIVE or (j.status == "error" and (j.ended or 0) > recent))]
     r = {"v": body["v"], "jobs": jobs, "pc": pc_name()}
     return r if since == body["v"] else dict(body, **r)
 
@@ -529,10 +531,18 @@ def notify(title, body, url, tag, only=None):
 def job_ended(job):
     """Called when a job stops, whatever the outcome."""
     _FEED["t"] = 0
-    if not CFG["enabled"] or job.cancel or job.kind == "critique":
+    if not CFG["enabled"] or job.cancel or job.kind in ("critique", "setcheck"):
         return
     a = core.load_asset(job.aid) or {}
     name = a.get("name") or job.title
+    if core.beshy_sets.hidden(a):
+        # One message when the whole batch is in, not one per variation. They are compared on the computer.
+        of = a["vary"].get("asset")
+        mine = [x for x in core.list_assets() if core.beshy_sets.hidden(x) and x["vary"].get("asset") == of]
+        done = [x for x in mine if x["versions"]]
+        if done and not any(j.status in LIVE and j.aid in [x["id"] for x in mine] for j in list(core.JOBS.values())):
+            notify("Variations of %s are ready" % ((core.load_asset(of) or {}).get("name") or "your model"), "%d to compare on your computer." % len(done), "/#/", "vary-%s" % of)
+        return
     if job.status == "done":
         notify("%s %s is ready" % (name, job.vid), "Open it to review the new version.", "/#/m/" + job.aid, "job-" + job.aid)
     elif job.status == "error":

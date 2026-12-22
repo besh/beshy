@@ -9,7 +9,7 @@ export const toBlender = (v) => [v[0], -v[2], v[1]];
 
 const DIRS = {
   persp: [0.6, 0.35, 1], front: [0, 0, 1], back: [0, 0, -1],
-  right: [1, 0, 0], left: [-1, 0, 0], top: [0, 1, 0.0001],
+  right: [1, 0, 0], left: [-1, 0, 0], top: [0, 1, 0.0001], row: [0.16, 0.2, 1],
 };
 
 export class View {
@@ -24,7 +24,17 @@ export class View {
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
     const key = new THREE.DirectionalLight(0xffffff, 1.6);
     key.position.set(3, 6, 5);
-    this.scene.add(key, new THREE.HemisphereLight(0xffffff, 0x30323a, 0.35));
+    this.scene.add(key, key.target, new THREE.HemisphereLight(0xffffff, 0x30323a, 0.35));
+    this.key = key;
+    // Things shown around the model for scale: a person, a room, other models. Never picked, counted or sent as part of the model.
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.ctx = new THREE.Group(); this.stage = new THREE.Group(); this.others = new THREE.Group();
+    this.ctx.add(this.stage, this.others);
+    this.scene.add(this.ctx);
+    this.ctxOpts = { person: false, room: false, others: [] };
+    this.showContext = true;
+    this.labels = [];
 
     this.camera = shared ? shared.camera : new THREE.PerspectiveCamera(35, 1.5, 0.01, 1000);
     this.controls = null;
@@ -81,6 +91,8 @@ export class View {
   render() {
     const r = this.renderer, s = this.scene, c = this.camera;
     r.autoClear = true;
+    this.ctx.visible = this.showContext;
+    this.stage.visible = !['wire', 'topo', 'normals', 'checker'].includes(this.mode);
     if (this.mode === 'wire') {
       s.overrideMaterial = this.matSolid; r.render(s, c);
       r.autoClear = false;
@@ -100,7 +112,7 @@ export class View {
     }
     s.overrideMaterial = null;
     r.autoClear = false;
-    if (this.grid) this.grid.visible = this.showGrid;
+    if (this.grid) this.grid.visible = this.showGrid && !(this.showContext && this.stage.visible && this.stage.children.length);
     this.hlMesh.visible = this.showHighlights;
     r.render(this.helpers, c);
     r.autoClear = true;
@@ -109,7 +121,7 @@ export class View {
   clear() {
     this._token++;
     if (this.root) { this.scene.remove(this.root); disposeTree(this.root); this.root = null; }
-    this.request();
+    this.layoutContext();
   }
 
   async load(url, onProgress) {
@@ -135,6 +147,7 @@ export class View {
     });
     const box = new THREE.Box3().setFromObject(this.root);
     if (box.isEmpty()) box.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 2, 1));
+    this.box = box;
     box.getCenter(this.center);
     this.radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-4);
     if (this.grid) { this.helpers.remove(this.grid); this.grid.geometry.dispose(); }
@@ -144,7 +157,100 @@ export class View {
     this.grid.material.transparent = true; this.grid.material.opacity = 0.55;
     this.helpers.add(this.grid);
     this.setMode(this.mode);
+    this.layoutContext();
     return true;
+  }
+
+  hasContext() { const o = this.ctxOpts; return !!(o.person || o.room || o.others.length); }
+
+  // others: [{ url, name }]. Loads what is not there yet, then arranges everything around the model.
+  async setContext(o) {
+    this.ctxOpts = o;
+    const turn = (this._ctxTurn = (this._ctxTurn || 0) + 1);
+    for (const g of [...this.others.children]) if (!o.others.some((x) => x.url === g.userData.url)) { this.others.remove(g); disposeTree(g); }
+    const failed = [];
+    for (const x of o.others) {
+      if (this.others.children.some((g) => g.userData.url === x.url)) continue;
+      let g;
+      try { g = (await this.loader.loadAsync(x.url)).scene; } catch (e) { failed.push(x.name); continue; }
+      if (turn !== this._ctxTurn) { disposeTree(g); return failed; }
+      const holder = new THREE.Group();
+      holder.add(g); holder.userData = { url: x.url, name: x.name };
+      holder.updateMatrixWorld(true);
+      holder.userData.box = new THREE.Box3().setFromObject(g);
+      this.others.add(holder);
+      this.layoutContext();
+    }
+    this.layoutContext();
+    return failed;
+  }
+
+  layoutContext() {
+    for (const c of [...this.stage.children]) { this.stage.remove(c); disposeTree(c); }
+    this.labels = [];
+    const o = this.ctxOpts, on = this.hasContext() && !!this.root;
+    this.ctx.visible = on;
+    this.key.castShadow = on;
+    if (!on) { this.others.visible = false; this.ctxBox = null; return this.request(); }
+    this.others.visible = true;
+    const b = this.box, size = (x) => x.getSize(new THREE.Vector3()), s0 = size(b);
+    const row = o.others.map((x) => this.others.children.find((g) => g.userData.url === x.url)).filter((g) => g && !g.userData.box.isEmpty());
+    // The other models stand in a row to the right, on the same level and centred front to back on this one.
+    let x = b.max.x;
+    const all = b.clone(), sizes = [s0];
+    if (row.length && o.me) this.labels.push({ name: o.me, point: [this.center.x, b.max.y, this.center.z] });
+    for (const g of row) {
+      const gb = g.userData.box, s = size(gb), gap = Math.max(0.28 * Math.max(s.x, sizes[sizes.length - 1].x), 0.01);
+      g.position.set(x + gap - gb.min.x, b.min.y - gb.min.y, this.center.z - (gb.min.z + gb.max.z) / 2);
+      x += gap + s.x;
+      sizes.push(s);
+      all.union(new THREE.Box3().copy(gb).translate(g.position));
+      this.labels.push({ name: g.userData.name, point: [g.position.x + (gb.min.x + gb.max.x) / 2, b.min.y + s.y, this.center.z] });
+    }
+    // Hand-sized things go on a table when there is a person or a room, or they would sit at ankle height.
+    const table = (o.person || o.room) && sizes.every((s) => s.y < 0.6 && Math.max(s.x, s.z) < 0.7), ground = b.min.y - (table ? 0.75 : 0);
+    const a = size(all), mid = all.getCenter(new THREE.Vector3());
+    const tw = a.x + 0.5, td = Math.max(0.7, a.z + 0.25);
+    if (table) { const t = makeTable(tw, td); t.position.set(mid.x, ground, mid.z); this.stage.add(t); all.union(new THREE.Box3().setFromObject(t)); }
+    if (o.person) {
+      const p = makePerson();
+      p.position.set((table ? mid.x - tw / 2 : b.min.x) - 0.42, ground, table ? mid.z : this.center.z);
+      this.stage.add(p);
+      p.updateMatrixWorld(true);
+      all.union(new THREE.Box3().setFromObject(p));
+    }
+    const f = size(all), fm = all.getCenter(new THREE.Vector3());
+    if (o.room && Math.max(f.x, f.z) < 14) {
+      const w = Math.max(4.4, f.x + 2.2), d = Math.max(3.8, f.z + 2.6), h = Math.max(2.6, f.y * 1.2);
+      const r = makeRoom(w, d, h);
+      r.position.set(fm.x + (w - f.x > 2 ? 0.3 : 0), ground, all.min.z - 0.7 + d / 2);
+      this.stage.add(r);
+    } else {
+      const g = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.35 }));
+      const k = f.length() * 8;
+      g.scale.set(k, k, 1); g.rotation.x = -Math.PI / 2; g.position.set(fm.x, ground - 0.0005, fm.z); g.receiveShadow = true;
+      this.stage.add(g);
+    }
+    this.ctxBox = all;
+    this.root.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+    this.others.traverse((m) => { if (m.isMesh) m.castShadow = m.receiveShadow = true; });
+    // One light covers the whole arrangement.
+    const R = f.length() / 2 + 0.05, sh = this.key.shadow, dir = new THREE.Vector3(3, 6, 5).normalize();
+    this.key.target.position.copy(fm); this.key.position.copy(fm).addScaledVector(dir, R * 3);
+    this.key.target.updateMatrixWorld();
+    Object.assign(sh.camera, { left: -R, right: R, top: R, bottom: -R, near: R * 0.5, far: R * 7 });
+    sh.camera.updateProjectionMatrix();
+    sh.mapSize.set(2048, 2048); sh.bias = -0.0006; sh.normalBias = R * 0.004; sh.radius = 5;
+    this.request();
+  }
+
+  // Moves the camera so the model and everything around it is in the picture.
+  frameAll(name = 'persp') {
+    if (!this.ctxBox) return this.frame(name);
+    const keep = [this.center.clone(), this.radius];
+    this.ctxBox.getCenter(this.center); this.radius = this.ctxBox.getSize(new THREE.Vector3()).length() / 2;
+    this.frame(name);
+    this.center.copy(keep[0]); this.radius = keep[1];
   }
 
   setMode(mode) {
@@ -328,6 +434,48 @@ export class View {
     this.hlMesh.geometry = g;
     this.request();
   }
+}
+
+// ---- things shown for scale. Metres, standing on y = 0.
+const mat = (color, roughness = 0.9) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
+function part(geo, m, x, y, z, rz = 0) {
+  const o = new THREE.Mesh(geo, m);
+  o.position.set(x, y, z); o.rotation.z = rz; o.castShadow = o.receiveShadow = true;
+  return o;
+}
+// A plain 1.75 m figure.
+function makePerson() {
+  const g = new THREE.Group(), m = mat(0x7f94a8, 0.9);
+  const head = part(new THREE.SphereGeometry(0.1, 28, 20), m, 0, 1.625, 0); head.scale.set(0.82, 1.25, 0.98);
+  const chest = part(new THREE.CapsuleGeometry(0.15, 0.24, 8, 24), m, 0, 1.25, 0); chest.scale.set(1.12, 1, 0.72);
+  const hips = part(new THREE.CapsuleGeometry(0.14, 0.1, 8, 24), m, 0, 0.96, 0); hips.scale.set(1.08, 1, 0.76);
+  g.add(head, chest, hips, part(new THREE.CapsuleGeometry(0.05, 0.08, 6, 16), m, 0, 1.485, 0));
+  for (const s of [-1, 1]) {
+    g.add(part(new THREE.CapsuleGeometry(0.072, 0.34, 6, 18), m, s * 0.088, 0.7, 0, s * 0.03), part(new THREE.CapsuleGeometry(0.052, 0.34, 6, 18), m, s * 0.1, 0.28, 0),
+      part(new THREE.CapsuleGeometry(0.046, 0.22, 6, 16), m, s * 0.212, 1.24, 0, s * 0.13), part(new THREE.CapsuleGeometry(0.036, 0.22, 6, 16), m, s * 0.248, 0.96, 0.01, s * 0.06),
+      part(new THREE.SphereGeometry(0.044, 16, 12), m, s * 0.26, 0.79, 0.015));
+    const foot = part(new THREE.CapsuleGeometry(0.045, 0.14, 6, 16), m, s * 0.1, 0.045, 0.05); foot.rotation.x = Math.PI / 2;
+    g.add(foot);
+  }
+  return g;
+}
+function makeTable(w, d) {
+  const g = new THREE.Group(), m = mat(0x8c7051, 0.8), leg = new THREE.BoxGeometry(0.05, 0.71, 0.05);
+  g.add(part(new THREE.BoxGeometry(w, 0.04, d), m, 0, 0.73, 0));
+  for (const x of [-1, 1]) for (const z of [-1, 1]) g.add(part(leg, m, x * (w / 2 - 0.06), 0.355, z * (d / 2 - 0.06)));
+  return g;
+}
+// Floor, back wall with a 2.05 m door, and a left wall. Seen from behind they disappear, so they never block the view.
+function makeRoom(w, d, h) {
+  const g = new THREE.Group(), wall = mat(0x8b867d, 0.95), trim = mat(0xa39e94, 0.85), door = mat(0x55605c, 0.75);
+  const plane = (pw, ph, m, x, y, z, ry = 0, rx = 0) => { const o = new THREE.Mesh(new THREE.PlaneGeometry(pw, ph), m); o.position.set(x, y, z); o.rotation.set(rx, ry, 0); o.receiveShadow = true; return o; };
+  const back = -d / 2, dx = w / 2 - 0.95;
+  g.add(plane(w, d, mat(0x676157, 0.92), 0, 0, 0, 0, -Math.PI / 2), plane(w, h, wall, 0, h / 2, back), plane(d, h, wall, -w / 2, h / 2, 0, Math.PI / 2),
+    plane(w, 0.1, trim, 0, 0.05, back + 0.004), plane(d, 0.1, trim, -w / 2 + 0.004, 0.05, 0, Math.PI / 2),
+    plane(1.06, 2.13, trim, dx, 1.065, back + 0.008), plane(0.9, 2.05, door, dx, 1.025, back + 0.012));
+  const knob = part(new THREE.SphereGeometry(0.028, 14, 10), mat(0xd8d2c4, 0.4), dx - 0.38, 1.0, back + 0.04);
+  g.add(knob);
+  return g;
 }
 
 // A soft studio "lit sphere" used by the Matcap mode: shows form and surface flow without materials.

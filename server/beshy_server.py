@@ -8,7 +8,7 @@ import base64, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, 
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import beshy_os, beshy_phone, beshy_usage, beshy_update
+import beshy_os, beshy_phone, beshy_sets, beshy_usage, beshy_update
 from beshy_os import NOWIN, kill_tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,8 +25,12 @@ except Exception:
     VERSION = "dev"
 MODEL_EXT = (".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply")
 TASKS = {"revise": "Revise a model from review notes", "sketch": "Build a model from a sketch",
-         "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "rig": "Rig and animate", "parts": "Split into named parts", "critique": "Suggest review notes"}
-KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrapping", "texture": "Texturing", "rig": "Rigging", "parts": "Segmenting", "sketch": "Building", "critique": "Reviewing"}
+         "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "rig": "Rig and animate", "parts": "Split into named parts",
+         "vary": "Make variations", "critique": "Suggest review notes", "setcheck": "Look at a whole set"}
+KIND_TITLES = {"revise": "Revising", "retopo": "Retopologising", "uv": "Unwrapping", "texture": "Texturing", "rig": "Rigging", "parts": "Segmenting", "sketch": "Building", "critique": "Reviewing",
+               "vary": "Making", "setcheck": "Looking at"}
+NOT_ON_ONE = ("sketch", "vary", "setcheck")     # tasks that are not run on an existing asset
+LIVE = ("queued", "preparing", "agent", "exporting")
 
 os.makedirs(ASSETS, exist_ok=True)
 LOCK = threading.RLock()
@@ -392,7 +396,7 @@ def ready_list(project="", include_delivered=False):
     names = {p["id"]: p["name"] for p in load_projects()}
     out = []
     for a in list_assets():
-        if a["status"] not in ("approved", "delivered") or (project and a.get("project") != project):
+        if beshy_sets.hidden(a) or a["status"] not in ("approved", "delivered") or (project and a.get("project") != project):
             continue
         if a["status"] == "delivered" and not include_delivered:
             continue
@@ -899,6 +903,8 @@ def task_section(kind, payload, stats):
                 "- Bring materials up too: distinct materials per real-world material with sensible roughness and metallic values.",
                 "- Stay within roughly 3x the current triangle count unless a note says otherwise.",
                 "- In SUMMARY.md list what you added, part by part."]
+    if kind == "revise" and r.get("pass") == "finish":
+        return beshy_sets.finish_lines()
     if kind == "revise" and r.get("pass") == "polish":
         return ["## Task: polish",
                 "Finish quality only. Do not change shapes, proportions or the part layout:",
@@ -1051,6 +1057,9 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
         L.append("- `input/%s` - %s" % (fn, "a sketch the artist drew of what they want. Match its shapes and proportions; handwritten words and "
                                         "arrows on it are instructions, not geometry." if fn.startswith("sketch_") else
                                         "reference / concept art. This is the target look."))
+    if str(payload.get("around") or "").strip():
+        L.append("- The artist had other things in view to judge size and fit: %s. They show in the annotated pictures only, are not in model.blend, and must not be added to it."
+                 % str(payload["around"])[:600])
     L += ["", "Look at every image above before you change anything.", ""]
     sect = task_section(kind, payload, base_meta.get("stats"))
     if sect:
@@ -1058,7 +1067,7 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
     L.append("## The artist's notes")
     notes = payload.get("notes") or []
     if not notes:
-        L.append("(No marks were drawn; follow the %s.)" % ("overall instruction" if kind == "revise" else "task above"))
+        L.append("(No marks were drawn; follow the %s.)" % ("overall instruction" if kind == "revise" and not sect else "task above"))
     for n in notes:
         bits = []
         a = n.get("anchor") or {}
@@ -1107,6 +1116,25 @@ FAST_BUILD = """- Work in this order. Fusing is by far the slowest step, and re-
   put retries with random offsets around every operation. If a tiny cosmetic detail keeps breaking the weld after two tries, simplify
   or drop it and say so in the summary.
 - Render only what you need to see: two or three views while shaping, the full set once near the end."""
+
+
+def build_rules():
+    return [
+          "- Deliver ONE mesh object named after the asset: a single continuous, welded, watertight surface. You may model the parts "
+          "separately while you work, but before you finish fuse them into one (Boolean modifier, UNION, EXACT solver, applied), "
+          "so parts become one skin where they meet. No interpenetrating shells, no floating pieces, no faces hidden inside.",
+          "- Bevel and round each part before fusing it; after the last union merge by distance, recalculate normals outward and shade "
+          "smooth with sharp edges kept (auto smooth or weighted normals).",
+          FAST_BUILD,
+          "- Colours come from material slots on that one mesh: assign each region's faces to its material (a Boolean keeps the materials "
+          "of the pieces it joins).",
+          "- Only keep something as its own object if it cannot be part of the skin (see-through glass, a part the artist says must move "
+          "or come off, or anything the description asks to keep separate). Parent it to the main mesh and say so in the summary.",
+          WELD_CHECK,
+          "- Put the model on the ground: lowest point at Z = 0, centred on X/Y, front facing -Y.",
+          "- Get the big forms and silhouette right first (compare a clay render against the sketch), then add secondary forms, then small details.",
+          "- Give every region a named material with a believable base colour, roughness and metallic value.",
+          "- Run `bpy.ops.uv.smart_project()` on the mesh once its shape is final."]
 
 
 def like_models(payload):
@@ -1228,22 +1256,7 @@ def write_sketch_brief(d, asset, payload, blender, ver):
     if style:
         L += ["", "## Style"] + ["- " + x for x in style]
     L += variant_lines(payload)
-    L += ["", "## How to build it",
-          "- Deliver ONE mesh object named after the asset: a single continuous, welded, watertight surface. You may model the parts "
-          "separately while you work, but before you finish fuse them into one (Boolean modifier, UNION, EXACT solver, applied), "
-          "so parts become one skin where they meet. No interpenetrating shells, no floating pieces, no faces hidden inside.",
-          "- Bevel and round each part before fusing it; after the last union merge by distance, recalculate normals outward and shade "
-          "smooth with sharp edges kept (auto smooth or weighted normals).",
-          FAST_BUILD,
-          "- Colours come from material slots on that one mesh: assign each region's faces to its material (a Boolean keeps the materials "
-          "of the pieces it joins).",
-          "- Only keep something as its own object if it cannot be part of the skin (see-through glass, a part the artist says must move "
-          "or come off, or anything the description asks to keep separate). Parent it to the main mesh and say so in the summary.",
-          WELD_CHECK,
-          "- Put the model on the ground: lowest point at Z = 0, centred on X/Y, front facing -Y.",
-          "- Get the big forms and silhouette right first (compare a clay render against the sketch), then add secondary forms, then small details.",
-          "- Give every region a named material with a believable base colour, roughness and metallic value.",
-          "- Run `bpy.ops.uv.smart_project()` on the mesh once its shape is final.",
+    L += ["", "## How to build it"] + build_rules() + [
           "- Remove any leftover default objects, cameras and lights.", "",
           tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % BTOOL, shots="", cams=""),
           common_rules().replace("one or two plain sentences per note saying what you changed",
@@ -1309,10 +1322,34 @@ def read_critique(d):
     return out
 
 
+def vary_title(summary):
+    """Variations start their summary with a short name for the idea."""
+    first = (summary.strip().splitlines() or [""])[0].strip(" #*.")
+    return first if len(first) <= 60 else ""
+
+
+def wait_for_leader(job, payload):
+    """A model from a list can wait for the first one of that list, and then match its style."""
+    lead = str(payload["follow"])
+    while not job.cancel:
+        a = load_asset(lead) if re.fullmatch(r"[a-z0-9\-]+", lead) and os.path.isdir(asset_dir(lead)) else None
+        if not a:
+            job.say("sys", "The first model of the list was not built, so this one goes ahead without it.")
+            return
+        if a["versions"]:
+            payload["like"] = [{"asset": lead, "version": a["versions"][-1]["id"]}]
+            return
+        job.phase = "Waiting for %s, to match its style" % a["name"]
+        time.sleep(1.5)
+    raise RuntimeError("Cancelled while waiting.")
+
+
 def job_thread(job, payload, resume=False):
     d = job.dir
     ok = False
     try:
+        if payload.get("follow"):
+            wait_for_leader(job, payload)
         job.phase = "Waiting for a free slot"
         while True:
             with LOCK:
@@ -1324,20 +1361,29 @@ def job_thread(job, payload, resume=False):
             time.sleep(1)
         job.started = time.time()
         job.phase = "Preparing files"
-        asset = load_asset(job.aid)
+        asset = load_asset(job.aid) if job.aid else None
         blender = blender_path()
         ver = blender_info(blender)["version"]
         provider, model, effort = resolve_task(job.kind, payload.get("ai"))
         job.provider, job.model, job.effort, job.provider_id = provider["name"], model, effort, provider["id"]
         os.makedirs(d, exist_ok=True)
         blend = os.path.join(d, "model.blend")
-        resume = resume and os.path.isfile(blend) and os.path.isfile(os.path.join(d, "BRIEF.md"))
+        resume = resume and (os.path.isfile(blend) or job.kind == "setcheck") and os.path.isfile(os.path.join(d, "BRIEF.md"))
         if resume:
             job.say("sys", "Beshy stopped while this job was running. Picking it back up%s."
                     % (" in the same AI session" if job.session else " from the files it left"))
         elif job.kind == "sketch":
             blender_run(None, "import", {"src": "", "out": blend})
             write_sketch_brief(d, asset, payload, blender, ver)
+        elif job.kind == "vary":
+            src = payload["src"]
+            if beshy_sets.starts_from_copy(payload):
+                shutil.copy2(os.path.join(version_dir(src["asset"], src["version"]), "model.blend"), blend)
+            else:
+                blender_run(None, "import", {"src": "", "out": blend})
+            beshy_sets.write_vary_brief(d, asset, payload, blender, ver)
+        elif job.kind == "setcheck":
+            beshy_sets.write_look_brief(d, payload)
         elif job.kind == "critique":
             shutil.copy2(os.path.join(version_dir(job.aid, payload["base"]), "model.blend"), blend)
             write_critique_brief(d, asset, payload["base"], blender, ver)
@@ -1347,10 +1393,10 @@ def job_thread(job, payload, resume=False):
             write_revise_brief(d, asset, base, payload, blender, ver, job.kind)
             # kept so the same brief can be run again later as another take
             write_json(os.path.join(d, "request.json"), {k: v for k, v in payload.items() if k not in ("ai", "variant")})
-        before = job.before if resume else sha(blend)
+        before = job.before if resume or job.kind == "setcheck" else sha(blend)
         job.before = before
         job.status = "agent"
-        job.phase = "%s is working in Blender" % provider["name"]
+        job.phase = "%s is %s" % (provider["name"], "looking at the models" if job.kind == "setcheck" else "working in Blender")
         job.say("sys", "%s - %s, %s effort" % (provider["via"], model, effort))
         job.save()
         t0 = time.time()
@@ -1364,6 +1410,12 @@ def job_thread(job, payload, resume=False):
             job.session = ""
             result = run_agent(job, d, provider, model, effort, True)
         count_tokens(d)
+        if job.kind == "setcheck":
+            job.result = dict(beshy_sets.read_look(d, payload), project=payload.get("project") or "", folder=payload.get("folder"))
+            ok = True
+            job.status, job.phase = "done", "Done"
+            job.say("sys", "%d thing%s found." % (len(job.result["issues"]), "" if len(job.result["issues"]) == 1 else "s"))
+            return
         if job.kind == "critique":
             job.result = {"notes": read_critique(d), "base": payload["base"]}
             sp = os.path.join(d, "SUMMARY.md")
@@ -1386,10 +1438,12 @@ def job_thread(job, payload, resume=False):
         if os.path.exists(sp):
             with open(sp, "r", encoding="utf8", errors="replace") as f:
                 summary = f.read().strip()
+        if job.kind == "vary":
+            payload = dict(payload, instruction=vary_title(summary) or payload.get("prompt") or "")
         meta = {"kind": job.kind, "base": payload.get("base", ""), "provider": provider["id"], "model": model,
                 "effort": effort, "summary": summary or result,
                 "title": " - ".join(x for x in (TASKS[job.kind] if job.kind in ("retopo", "uv", "texture") else "",
-                                                (payload.get("instruction") or payload.get("prompt") or "").strip()[:80]) if x),
+                                                (payload.get("instruction") or payload.get("prompt") or "").strip().split("\n")[0][:80]) if x),
                 "rerun": os.path.exists(os.path.join(d, "request.json")),
                 "recipe": payload.get("recipe") or {}, "variant": payload.get("variant") or None,
                 "notes": [{"n": n.get("n"), "text": n.get("text", "")} for n in payload.get("notes", [])],
@@ -1420,7 +1474,9 @@ def job_thread(job, payload, resume=False):
                 os.remove(os.path.join(d, fn))
             except OSError:
                 pass
-        if not ok and os.path.isdir(d) and job.kind != "critique":
+        if job.kind == "setcheck":
+            shutil.rmtree(d, ignore_errors=True)
+        elif not ok and os.path.isdir(d) and job.kind != "critique":
             # keep the evidence, but out of the version list
             try:
                 fail = os.path.join(asset_dir(job.aid), "failed")
@@ -1428,7 +1484,7 @@ def job_thread(job, payload, resume=False):
                 shutil.move(d, os.path.join(fail, "%s_%s" % (job.vid, job.id)))
             except Exception:
                 pass
-            if job.kind == "sketch" and not list_versions(job.aid):
+            if job.kind in ("sketch", "vary") and not list_versions(job.aid):
                 job.say("sys", "Nothing was built, so the new asset was removed.")
                 shutil.rmtree(asset_dir(job.aid), ignore_errors=True)
 
@@ -1443,7 +1499,12 @@ def start_job(kind, aid, payload, title):
         if kind == "critique" and any(j.aid == aid and j.kind == "critique" for j in live):
             raise RuntimeError("The AI is already reviewing this asset.")
         resolve_task(kind, payload.get("ai"))  # fail fast with a readable message
-        if kind == "critique":
+        if kind == "setcheck":
+            if any(j.kind == "setcheck" for j in live):
+                raise RuntimeError("The AI is already looking at a set.")
+            job = Job(kind, "", "", title)
+            job.dir = os.path.join(beshy_sets.look_dir(), job.id)
+        elif kind == "critique":
             job = Job(kind, aid, payload["base"], title)
             job.dir = os.path.join(asset_dir(aid), "critiques", job.id)
         else:
@@ -1456,6 +1517,21 @@ def start_job(kind, aid, payload, title):
         job.save()
     threading.Thread(target=job_thread, args=(job, payload), daemon=True).start()
     return job
+
+
+def stop_jobs(aid):
+    """Before an asset is deleted: ends its AI jobs and gives them a moment to let go of their files."""
+    mine = [j for j in list(JOBS.values()) if j.aid == aid and j.status in LIVE]
+    for j in mine:
+        j.cancel = True
+        if j.proc:
+            kill_tree(j.proc)
+    for _ in range(40):
+        if not any(j.status in LIVE for j in mine):
+            break
+        time.sleep(0.25)
+    if mine:
+        time.sleep(0.7)     # their threads still tidy up after the status changes
 
 
 def recover_jobs():
@@ -1472,6 +1548,12 @@ def recover_jobs():
                 j = read_json(os.path.join(d, "job.json"))
                 if j and j.get("status") in ("queued", "preparing", "agent", "exporting") and j.get("id") not in JOBS:
                     found.append((j.get("started") or 0, d, j))
+    looks = beshy_sets.look_dir()
+    for name in os.listdir(looks) if os.path.isdir(looks) else []:
+        d = os.path.join(looks, name)
+        j = read_json(os.path.join(d, "job.json")) if os.path.isdir(d) else None
+        if j and j.get("id") not in JOBS:
+            found.append((j.get("started") or 0, d, j))
     for _, d, j in sorted(found, key=lambda x: x[0]):
         try:
             payload = read_json(os.path.join(d, "job_payload.json"), {}) or {}
@@ -1639,6 +1721,8 @@ def start_sync(pid):
 def projects_public():
     counts = {}
     for a in list_assets():
+        if beshy_sets.hidden(a):
+            continue
         counts[a.get("project") or ""] = counts.get(a.get("project") or "", 0) + 1
     return [dict(p, count=counts.get(p["id"], 0), styleRefs=project_style_refs(p["id"])) for p in load_projects()]
 
@@ -1731,6 +1815,8 @@ class H(BaseHTTPRequestHandler):
             if p == "/api/ready":
                 return self.send_json({"ready": ready_list(q.get("project", ""), q.get("all") in ("1", "true")),
                                        "manifest": os.path.join(WORK, "ready.json"), "docs": os.path.join(ROOT, "AGENTS.md")})
+            if p == "/api/setcheck":
+                return self.send_json(beshy_sets.set_check(q.get("project", ""), q.get("folder"), int(re.sub(r"\D", "", q.get("budget", "")) or 0)))
             if p == "/api/browse":
                 return self.send_json(browse(q.get("path", "")))
             m = re.fullmatch(r"/api/jobs/(\w+)", p)
@@ -1927,6 +2013,8 @@ class H(BaseHTTPRequestHandler):
             args = ["auth", "login"] if pr["id"] == "claude" else ["login"]
             subprocess.Popen(["cmd", "/c", "start", "Beshy sign-in", "cmd", "/k", pr["path"]] + args, env=clean_env())
             return {"ok": True}
+        if p == "/api/setcheck/look":
+            return {"job": beshy_sets.start_look(str(b.get("project") or ""), b.get("folder"), b.get("ai")).public()}
         if p == "/api/assets/sketch":
             name = (b.get("name") or "").strip() or "New model"
             like_models(b)      # a readable error now, before an empty asset exists
@@ -1949,6 +2037,10 @@ class H(BaseHTTPRequestHandler):
             j = JOBS.get(m.group(1))
             if not j or not getattr(j, "payload", None):
                 raise RuntimeError("That job is gone. Send it again from the review.")
+            if j.kind == "setcheck":
+                return {"job": beshy_sets.start_look(j.payload.get("project") or "", j.payload.get("folder"), b.get("ai") or j.payload.get("ai")).public()}
+            if j.kind == "vary":
+                raise RuntimeError("Start it again from the Variations page.")
             if j.kind == "sketch" or not os.path.isdir(asset_dir(j.aid)):
                 raise RuntimeError("Build it again from the Sketch page.")
             pl = dict(j.payload)
@@ -1978,11 +2070,15 @@ class H(BaseHTTPRequestHandler):
                     a[k] = str(b[k]) if re.fullmatch(r"V\d+", str(b[k])) else ""
                     if k == "approved":
                         a["approvedAt"] = time.time() if a[k] else 0
+                        if a[k] and a.get("vary"):
+                            a["vary"]["kept"] = True
             if b.get("handoff") is None and "handoff" in b:
                 a.pop("handoff", None)
             for k in ("name", "folder", "project"):
                 if k in b:
                     a[k] = str(b[k]).strip()
+            if b.get("keep") and a.get("vary"):
+                a["vary"]["kept"] = True      # from now on a model of its own
             if isinstance(b.get("shots"), list):
                 a["shots"] = b["shots"][:40]
             write_json(os.path.join(ad, "asset.json"), a)
@@ -2003,7 +2099,14 @@ class H(BaseHTTPRequestHandler):
             write_json(os.path.join(ad, "asset.json"), a)
             write_ready_manifest()
             return {"asset": load_asset(aid)}
+        if rest == "/vary":
+            return beshy_sets.new_variations(aid, b)
         if rest == "/delete":
+            for x in list_assets():     # variations nobody kept go with the model they were made from
+                if beshy_sets.hidden(x) and x["vary"].get("asset") == aid:
+                    stop_jobs(x["id"])
+                    shutil.rmtree(asset_dir(x["id"]), ignore_errors=True)
+            stop_jobs(aid)
             shutil.rmtree(ad, ignore_errors=True)
             return {"ok": True}
         if rest == "/refs":
@@ -2028,7 +2131,7 @@ class H(BaseHTTPRequestHandler):
         if rest == "/handoff":
             # Same brief a Beshy agent would get, written to a folder for an agent that lives somewhere else (T3, a terminal).
             kind = b.get("kind") or "revise"
-            if kind not in TASKS or kind in ("sketch", "critique"):
+            if kind not in TASKS or kind in NOT_ON_ONE + ("critique",):
                 raise RuntimeError("unknown task")
             base = b.get("base") or ""
             asset = load_asset(aid)
@@ -2061,7 +2164,7 @@ class H(BaseHTTPRequestHandler):
             return {"dir": d, "prompt": prompt}
         if rest == "/revise":
             kind = b.get("kind") or "revise"
-            if kind not in TASKS or kind == "sketch":
+            if kind not in TASKS or kind in NOT_ON_ONE:
                 raise RuntimeError("unknown task")
             job = start_job(kind, aid, b, KIND_TITLES[kind] + " " + (load_asset(aid) or {}).get("name", aid))
             return {"job": job.public()}
@@ -2101,6 +2204,15 @@ class H(BaseHTTPRequestHandler):
                     shutil.rmtree(nd, ignore_errors=True)
                     raise
                 return {"asset": load_asset(aid), "version": nv}
+            if act == "promote":
+                # A variation becomes the next version of the model it was made from.
+                to = str(b.get("to") or "")
+                me = load_asset(aid)
+                if not load_asset(to):
+                    raise RuntimeError("The original is no longer in the library. Keep this one as its own model instead.")
+                m0 = read_json(os.path.join(vd, "meta.json"), {}) or {}
+                nv = add_version_file(to, os.path.join(vd, "model.blend"), {"kind": "vary", "title": me["name"], "summary": m0.get("summary") or ""})
+                return {"asset": load_asset(to), "version": nv}
             if act == "rerun":
                 pl = read_json(os.path.join(vd, "request.json"))
                 meta = read_json(os.path.join(vd, "meta.json"), {}) or {}
@@ -2249,6 +2361,7 @@ def main():
     beshy_update.init(sys.modules[__name__])
     log("Beshy server on", PORT, "workspace", WORK)
     threading.Thread(target=detect_all, daemon=True).start()
+    beshy_sets.init(sys.modules[__name__])
     beshy_phone.init(sys.modules[__name__])
     threading.Thread(target=beshy_usage.count_all, args=(ASSETS, log), daemon=True).start()
     recover_jobs()   # before serving, so a waiting window finds its jobs on the first reply

@@ -23,14 +23,18 @@ if "--version" in a: print("9.9.9 (stand-in)"); sys.exit()
 if a[:2] == ["auth", "status"]: print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "test"})); sys.exit()
 say = lambda **k: print(json.dumps(k), flush=True)
 brief = open("BRIEF.md", encoding="utf8").read()
-blender = re.search(r'installed at "(.+?)"', brief).group(1)
 say(type="system", subtype="init", session_id="s1")
+if "set check brief" in brief:
+    json.dump({"verdict": "Fine.", "issues": [{"model": 1, "level": "bad", "text": "Too shiny.", "fix": "Make it matte."}, {"model": 99, "text": "Not there."}]}, open("report.json", "w"))
+    say(type="result", result="Done", is_error=False)
+    sys.exit()
+blender = re.search(r'installed at "(.+?)"', brief).group(1)
 if "GO SLOW" in brief:
     open("slow.py", "w").write("import time, os\nopen('slow.pid', 'w').write(str(os.getpid()))\ntime.sleep(600)\n")
     # like the real CLI, which gives every shell command a session of its own
     subprocess.Popen([blender, "-b", "--python", "slow.py"], stdout=subprocess.DEVNULL, start_new_session=True).wait()
     sys.exit()
-open("edit.py", "w").write("import bpy\nfor o in bpy.data.objects: o.scale *= 1.5\nbpy.ops.wm.save_mainfile()\n")
+open("edit.py", "w").write("import bpy\nif not bpy.data.meshes: bpy.ops.mesh.primitive_cube_add()\nfor o in bpy.data.objects: o.scale *= 1.5\nbpy.ops.wm.save_mainfile()\n")
 say(type="assistant", message={"content": [{"type": "tool_use", "name": "Bash", "input": {"command": '"%s" -b model.blend --python edit.py' % blender}}]})
 r = subprocess.run([blender, "-b", "model.blend", "--python", "edit.py"], capture_output=True, text=True)
 open("SUMMARY.md", "w").write("Made it larger.")
@@ -80,6 +84,54 @@ def job(aid, instruction):
     if not check("job starts", "job" in r, r):
         raise SystemExit(1)
     return r["job"]["id"], r["job"]["version"]
+
+
+def finished(jid):
+    """Waits for a job and returns it."""
+    return until(lambda: next((x for x in [call("/api/jobs/%s?since=0" % jid)] if x.get("status") in ("done", "error", "cancelled")), None), 240) or {}
+
+
+def sets(aid):
+    """Variations, a list of models and the set check."""
+    ai = {"provider": "claude", "model": "claude-haiku-5-5", "effort": "low"}
+    asset = lambda i: next((x for x in call("/api/assets")["assets"] if x["id"] == i), None)
+    r = call("/api/assets/%s/vary" % aid, {"base": "V01", "count": 2, "far": 2, "keep": ["size"], "keepNote": "the grip", "prompt": "Heavier.", "rough": True, "ai": ai})
+    made = r.get("made") or []
+    if not check("variations start", len(made) == 2, r):
+        return
+    ends = [finished(x["job"]["id"]) for x in made]
+    one, two = [asset(x["asset"]) for x in made]
+    check("variations land as models of their own", [j.get("status") for j in ends] == ["done", "done"] and one["vary"]["n"] == 1 and two["vary"]["n"] == 2 and not one["vary"]["kept"], [j.get("error") for j in ends])
+    brief = open(os.path.join(WORK, "assets", two["id"], "versions", "V01", "BRIEF.md"), encoding="utf8").read()
+    check("the variation brief says what must stay", all(x in brief for x in ("within 3%", "the grip", "ROUGH pass", "Heavier.", "input/original/model.blend")) and "Keep the model welded" not in brief)
+    r = call("/api/assets/%s/vary" % aid, {"base": "V01", "from": [{"asset": one["id"], "version": "V01", "label": "Variation 1"}, {"asset": two["id"], "version": "V01", "label": "Variation 2"}], "prompt": "top of 1, base of 2", "rough": True, "ai": ai})
+    mixed = (r.get("made") or [{}])[0]
+    check("two variations combine", finished((mixed.get("job") or {}).get("id")).get("status") == "done" and asset(mixed["asset"])["vary"]["n"] == 3, r.get("error"))
+    r = call("/api/assets/%s/revise" % one["id"], {"kind": "revise", "base": "V01", "notes": [], "preserve": [], "instruction": "", "recipe": {"pass": "finish"}, "ai": ai})
+    check("a rough one is finished", finished(r["job"]["id"]).get("status") == "done" and "finish this rough model" in open(os.path.join(WORK, "assets", one["id"], "versions", "V02", "BRIEF.md"), encoding="utf8").read())
+    n = len(asset(aid)["versions"])
+    r = call("/api/assets/%s/versions/V02/promote" % one["id"], {"to": aid})
+    check("a variation becomes the original's next version", len(asset(aid)["versions"]) == n + 1, r.get("error"))
+    call("/api/assets/%s/update" % one["id"], {"keep": True, "name": "Kept one"})
+
+    r = call("/api/assets/sketch", {"name": "First", "prompt": "A crate.", "ai": ai})
+    r2 = call("/api/assets/sketch", {"name": "Second", "prompt": "A barrel.", "follow": r.get("asset"), "ai": ai})
+    done = [finished(x["job"]["id"]).get("status") for x in (r, r2)]
+    b2 = open(os.path.join(WORK, "assets", r2["asset"], "versions", "V01", "BRIEF.md"), encoding="utf8").read() if done == ["done", "done"] else ""
+    check("the second of a list matches the first", "Match the style of this model" in b2 and "**First**" in b2, done)
+
+    c = call("/api/setcheck?budget=10")
+    names = [m["name"] for m in c.get("models", [])]
+    check("the set check reads every model", sorted(names) == ["First", "Kept one", "Second", "Thing"] and all(m["facts"]["tris"] >= 12 and m["facts"]["size"][2] > 0 for m in c["models"]), c.get("error") or names)
+    check("a triangle budget is applied", all(any(i["key"] == "tris" for i in m["issues"]) for m in c["models"]))
+    r = call("/api/setcheck/look", {"project": "", "folder": None, "ai": ai})
+    j = finished((r.get("job") or {}).get("id"))
+    look = call("/api/setcheck").get("ai") or {}
+    check("the AI's look is kept", j.get("status") == "done" and [i["text"] for i in look.get("issues", [])] == ["Too shiny."], j.get("error") or look)
+    call("/api/assets/%s/delete" % one["id"], {})
+    for x in (r2["asset"], asset(mixed["asset"])["id"]):
+        call("/api/assets/%s/delete" % x, {})
+    check("deleting works while nothing runs", asset(one["id"]) is None and asset(mixed["asset"]) is None)
 
 
 def main():
@@ -142,6 +194,8 @@ def main():
         check("the agent's Blender is running", pid and alive(pid), pid)
         call("/api/jobs/%s/cancel" % jid, {})
         check("stopping a job stops its Blender too", pid and until(lambda: not alive(pid), 15))
+
+        sets(aid)
 
         for fmt in ("fbx", "glb", "obj", "stl", "blend", "mp4"):
             r = call("/api/assets/%s/versions/V01/export" % aid, {"format": fmt, "dir": TMP, "name": "out", "lods": []})

@@ -1,5 +1,6 @@
 // Beshy UI
 import { View, toBlender } from './view.js';
+import { initSets } from './sets.js';
 
 const MAC = /Mac/.test(navigator.platform);
 
@@ -31,6 +32,8 @@ const ICONS = {
   download: 'M12 4v11 M7 11l5 5 5-5 M5 20h14', expand: 'M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5',
   undo: 'M9 7L4 12l5 5 M4 12h11a5 5 0 010 10h-3',
   spin: 'M20 12a8 8 0 11-2.6-5.9 M20 3v5h-5',
+  person: 'M12 3a2.6 2.6 0 100 5.2A2.6 2.6 0 0012 3z M7 21v-6l-1-1v-2.5a2 2 0 012-2h8a2 2 0 012 2V14l-1 1v6 M12 15v6',
+  branch: 'M6 4v16 M6 14c0-4 12-2 12-7 M18 7l-3-3 M18 7l3-3',
   bone: 'M7 4a2.5 2.5 0 00-2 4 2.5 2.5 0 003 3l5 5a2.5 2.5 0 003 3 2.5 2.5 0 002-4 2.5 2.5 0 00-3-3l-5-5a2.5 2.5 0 00-3-3z',
 };
 const ic = (n, extra = '') => `<svg class="ic" viewBox="0 0 24 24" ${extra}><path d="${ICONS[n] || ''}"/></svg>`;
@@ -194,7 +197,23 @@ function drawOverlay() {
   ctx.clearRect(0, 0, ov.width, ov.height);
   if (!S.asset || S.center !== 'review') return;
   paintMarks(ctx, ov.width, ov.height, k, view.getCam());
+  paintLabels(ctx, k);
   if (drag && drag.shape && drag.shape.pts.length > 1) drawShape(ctx, drag.shape, ov.width, ov.height, k);
+}
+// Names over the models shown beside this one.
+function paintLabels(ctx, k) {
+  ctx.font = `600 ${12 * k}px "Segoe UI", system-ui, sans-serif`; ctx.textAlign = 'center';
+  let row = 0, right = -1e9;
+  for (const l of view.labels) {
+    const p = view.project(l.point);
+    if (p.behind) continue;
+    const x = (p.x + 1) / 2 * ov.width, w = ctx.measureText(l.name).width / 2 + 7 * k;
+    row = x - w < right ? row + 1 : 0; right = row ? right : x + w;       // names that would touch step up a line
+    const y = (1 - p.y) / 2 * ov.height - (12 + row * 21) * k;
+    ctx.fillStyle = 'rgba(20,21,23,.82)'; ctx.fillRect(x - w, y - 13 * k, w * 2, 18 * k);
+    ctx.fillStyle = '#d7d7da'; ctx.fillText(l.name, x, y);
+  }
+  ctx.textAlign = 'left';
 }
 function updateHighlights() {
   let flat = [];
@@ -358,7 +377,8 @@ function removeNote(id) {
   renumber(); updateHighlights(); drawOverlay(); renderRight(); saveReviewSoon(); updateHint();
 }
 
-function composite({ marks = true, highlights = true, maxW = 1600 } = {}) {
+function composite({ marks = true, highlights = true, maxW = 1600, context = marks } = {}) {
+  view.showContext = context;
   view.showHighlights = highlights;
   view.render();
   const s = Math.min(1, maxW / gl.width);
@@ -370,7 +390,7 @@ function composite({ marks = true, highlights = true, maxW = 1600 } = {}) {
   ctx.fillStyle = g; ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(gl, 0, 0, c.width, c.height);
   if (marks) paintMarks(ctx, c.width, c.height, c.height / H, view.getCam());
-  view.showHighlights = true;
+  view.showHighlights = view.showContext = true;
   view.render();
   return c;
 }
@@ -406,7 +426,8 @@ async function refreshAssets() {
   if (S.asset) S.asset = S.assets.find((a) => a.id === S.asset.id) || null;
   renderProjects();
   renderStatusBar();
-  renderTree();
+  renderTree(); renderCrumb();
+  if (S.center === 'board') SETS.draw();
 }
 // ------------------------------------------------------------------ status
 const STATUS = { working: 'AI working', handed: 'Handed off', review: 'To review', notes: 'Notes not sent', approved: 'Approved, to pick up', delivered: 'Picked up' };
@@ -422,7 +443,7 @@ function localStatus() {
 }
 function renderStatusBar() {
   for (const a of S.assets) if (activeJobsFor(a.id).length && a.status !== 'working') { a.status = 'working'; a.statusText = 'An AI job is running'; }
-  const inProj = S.assets.filter((a) => !S.project || (S.project === '-' ? !a.project : a.project === S.project));
+  const inProj = SETS.lib().filter((a) => !S.project || (S.project === '-' ? !a.project : a.project === S.project));
   const n = {};
   for (const a of inProj) if (a.status) n[a.status] = (n[a.status] || 0) + 1;
   if (S.statusF && !n[S.statusF] && S.statusF !== 'none') S.statusF = '';
@@ -458,8 +479,8 @@ let scanTimer = null;
 function renderProjects() {
   const sel = $('#projSel');
   if (S.project && S.project !== '-' && !S.projects.some((p) => p.id === S.project)) S.project = '';
-  const loose = S.assets.filter((a) => !a.project).length;
-  sel.innerHTML = `<option value="">All projects (${S.assets.length})</option>`
+  const loose = SETS.lib().filter((a) => !a.project).length;
+  sel.innerHTML = `<option value="">All projects (${SETS.lib().length})</option>`
     + S.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${p.count})</option>`).join('')
     + (S.projects.length && loose ? `<option value="-">No project (${loose})</option>` : '')
     + `<option disabled>──────────</option><option value="+new">New project...</option>`
@@ -567,7 +588,7 @@ const fileUrl = (aid, vid, f, t) => `/files/${aid}/versions/${vid}/${f}?t=${t ||
 function renderTree() {
   if (S.leftTab === 'shots') return renderShots();
   const q = S.search.toLowerCase();
-  const list = S.assets.filter((a) => (!S.statusF || (S.statusF === 'none' ? !a.status : a.status === S.statusF)) && (!S.project || (S.project === '-' ? !a.project : a.project === S.project)) && (!q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q)));
+  const list = SETS.lib().filter((a) => (!S.statusF || (S.statusF === 'none' ? !a.status : a.status === S.statusF)) && (!S.project || (S.project === '-' ? !a.project : a.project === S.project)) && (!q || a.name.toLowerCase().includes(q) || (a.folder || '').toLowerCase().includes(q)));
   const folders = {};
   for (const a of list) (folders[a.folder || ''] ||= []).push(a);
   let h = '';
@@ -581,6 +602,7 @@ function renderTree() {
       const img = v ? `<img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt="">` : `<span class="ph"></span>`;
       h += `<div class="arow ${S.asset && S.asset.id === a.id ? 'sel' : ''}" data-id="${a.id}" style="${f ? '' : 'padding-left:8px'}">${img}
         <span class="nm">${esc(a.name)}${v ? '' : ' <span class="dim">(building)</span>'}</span>
+        ${SETS.count(a.id) ? `<button class="vbadge ${SETS.busy(a.id) ? 'busy' : ''}" data-vary="${a.id}" title="Compare its variations">${ic('branch')}${SETS.count(a.id)}</button>` : ''}
         ${a.status ? `<span class="st ${a.status}" title="${esc(STATUS[a.status] + ': ' + a.statusText)}"></span>` : ''}
         ${v && a.status !== 'working' ? `<button class="iconbtn ok ${['approved', 'delivered'].includes(a.status) ? 'on' : ''}" data-ok="${a.id}" title="${['approved', 'delivered'].includes(a.status) ? 'Approved. Click to undo.' : 'Approve this version: marks it ready for your agent to pick up'}">&#10003;</button>` : ''}
         <button class="iconbtn more" data-more="${a.id}" title="Rename, move or delete">${ic('more', 'style="stroke-width:3"')}</button></div>`;
@@ -604,6 +626,8 @@ $('#tree').addEventListener('click', (e) => {
   }
   const more = e.target.closest('[data-more]');
   if (more) return assetDialog(more.dataset.more);
+  const vb = e.target.closest('[data-vary]');
+  if (vb) { S.varyBase = null; return SETS.openVary(vb.dataset.vary); }
   const ok = e.target.closest('[data-ok]'), oa = ok && S.assets.find((x) => x.id === ok.dataset.ok);
   if (oa) return setAssetFlag(oa, { approved: ['approved', 'delivered'].includes(oa.status) ? '' : oa.versions[oa.versions.length - 1].id });
   const f = e.target.closest('.folder');
@@ -644,6 +668,8 @@ async function selectVersion(vid, frame = false) {
   renumber();
   renderRight();
   const ok = await view.load(fileUrl(a.id, vid, 'model.glb', v.t));
+  if (ok) await SETS.applyContext(false);
+  if (S.asset !== a || S.vid !== vid) return;
   renderAnim();
   view.setBones(S.stage === 'rig');
   if (!ok) return;
@@ -676,7 +702,8 @@ function usualUse(model, task) {
 }
 function renderCrumb() {
   const a = S.asset;
-  $('#crumb').innerHTML = a ? `${ic('folder')}${a.folder ? `<span>${esc(a.folder)}</span><span>/</span>` : ''}<b>${esc(a.name)}</b>` : '';
+  $('#crumb').innerHTML = a ? `${ic('folder')}${a.folder ? `<span>${esc(a.folder)}</span><span>/</span>` : ''}<b>${esc(a.name)}</b>${SETS.hidden(a) ? ' <button class="btn small" id="crumbVary" title="Back to the variations">Back</button>' : ''}` : '';
+  if ($('#crumbVary')) $('#crumbVary').onclick = () => SETS.openVary(a.vary.asset);
   $('#btnOpenBlender').disabled = !(a && S.vid);
 }
 function renderEmpty() {
@@ -736,6 +763,7 @@ async function syncCompare() {
   view2.mode = view.mode;
   view2.showGrid = false;
   await view2.load(fileUrl(a.id, v.id, 'model.glb', v.t));
+  await view2.setContext(view.ctxOpts);
   view2.render();
 }
 $('#cmpToggle').addEventListener('change', (e) => { S.compare = e.target.checked; renderVersions(); syncCompare().catch(fail); });
@@ -863,6 +891,7 @@ function renderChips() {
 // ------------------------------------------------------------------ right panel
 function renderRight() {
   if (S.center === 'sketch') return renderSketchPanel();
+  if (S.center === 'board') return SETS.renderPanel();
   const a = S.asset, live = liveNotes(), v = a && a.versions.find((x) => x.id === S.vid);
   let h = `<div class="panel" style="flex:none"><div class="rhead">${ic(STAGES[S.stage].icon)} ${STAGES[S.stage].label}<div class="grow"></div><span class="dim" style="font-size:12.5px;font-weight:400;white-space:nowrap">${a && S.vid ? `${S.vid} · ${live.length} note${live.length === 1 ? '' : 's'}` : ''}</span>
     ${a && S.vid && S.stage === 'review' ? `<button class="btn small" id="btnCritique" style="margin-left:4px;font-weight:400" title="Have the AI review the model and pin its own notes" ${jobsFull() || activeJobsFor(a.id).some((j) => j.kind === 'critique') ? 'disabled' : ''}>${ic('spark')} Suggest notes</button>` : ''}</div></div>`;
@@ -888,7 +917,7 @@ function renderRight() {
     ${aiPicker(STAGES[S.stage].task, true)}
     <button class="btn small" id="btnHandoff" style="margin-top:10px;width:100%" title="Write the brief to a folder and copy a prompt, so an agent in T3 or a terminal does the work with its own project knowledge">Hand this to my own agent instead...</button>
     ${S.asset && S.asset.versions.length ? (() => { const nv = S.asset.versions[S.asset.versions.length - 1].id, on = ['approved', 'delivered'].includes(S.asset.status); return `<button class="btn small ${on ? 'okbtn' : ''}" id="btnApprove" style="margin-top:6px;width:100%" title="Marks ${nv} as ready, so your own agent can find it in the ready list and bring it into your project">${on ? '&#10003; ' + nv + ' approved, ready to pick up (undo)' : 'Approve ' + nv + ': ready to pick up'}</button>`; })() : ''}
-    ${S.stage !== 'review' && S.assets.filter((x) => x.versions.length).length > 1 ? `<button class="btn small" id="btnBatch" style="margin-top:10px;width:100%">Run on several assets...</button>` : ''}</div>`;
+    ${S.stage !== 'review' && SETS.lib().filter((x) => x.versions.length).length > 1 ? `<button class="btn small" id="btnBatch" style="margin-top:10px;width:100%">Run on several assets...</button>` : ''}</div>`;
   $('#right').innerHTML = h;
   renderJob();
 }
@@ -930,6 +959,7 @@ $('#right').addEventListener('keydown', (e) => {
 $('#right').addEventListener('click', (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (act === 'settings') return settingsDialog(false);
+  if (act === 'waittoggle') { S.showWait = !S.showWait; return renderJob(); }
   const jc = e.target.closest('[data-job]'), jb = jc && S.jobs.find((j) => j.id === jc.dataset.job);
   if (act === 'cancel' && jb) return api(`/api/jobs/${jb.id}/cancel`, {}).catch(fail);
   if (act === 'dismiss' && jb) { dropJob(jb); renderRight(); return; }
@@ -962,6 +992,7 @@ $('#right').addEventListener('click', (e) => {
   if (e.target.dataset.skrefdel !== undefined) { skRefs.splice(+e.target.dataset.skrefdel, 1); return renderRight(); }
   if (e.target.dataset.paldel !== undefined) { SK.palette.splice(+e.target.dataset.paldel, 1); savePalette(); return renderRight(); }
   if (e.target.closest('#btnBuild')) return sendSketch().catch(fail);
+  if (e.target.closest('#btnBuildList')) return sendList().catch(fail);
   const card = e.target.closest('.note');
   if (!card) return;
   const n = S.notes.find((x) => x.id === card.dataset.id);
@@ -1094,7 +1125,7 @@ async function fixMesh() {
 }
 // Run the current tab's task, with the current options, on the newest version of several assets.
 function batchDialog() {
-  const st = S.stage, task = STAGES[st].task, list = S.assets.filter((a) => a.versions.length), pick = new Set(S.asset ? [S.asset.id] : []);
+  const st = S.stage, task = STAGES[st].task, list = SETS.lib().filter((a) => a.versions.length), pick = new Set(S.asset ? [S.asset.id] : []);
   const draw = () => {
     const room = MAX_JOBS - liveJobs().length;
     const m = modal(`<div class="dhead" data-narrow>${ic(STAGES[st].icon)} ${STAGES[st].label} on several assets</div>
@@ -1168,17 +1199,17 @@ function renderJob() {
   const mm = (j) => `${Math.floor(j.elapsed / 60)}:${String(j.elapsed % 60).padStart(2, '0')}`;
   const scroll = {};
   for (const lg of el.querySelectorAll('.joblog')) scroll[lg.dataset.log] = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 30 ? -1 : lg.scrollTop;
-  const many = S.jobs.length > 1;
-  el.innerHTML = S.jobs.map((j) => {
+  const many = S.jobs.length > 1, wait = S.jobs.filter((j) => j.status === 'queued'), fold = wait.length > 1 && !S.showWait;
+  el.innerHTML = S.jobs.filter((j) => !fold || j.status !== 'queued').map((j) => {
     const busy = !j.final, open = !many || S.jobOpen === j.id;
     return `<div class="card job" data-job="${j.id}" style="border-color:${j.status === 'error' ? 'var(--red)' : 'var(--acc)'}">
-    <div class="jobhead">${busy ? '<div class="spin"></div>' : ''}<b>${esc(j.title)}${j.kind !== 'critique' && j.version ? ` · ${esc(j.version)}` : ''}</b><div class="grow"></div><span class="dim">${mm(j)}</span>
+    <div class="jobhead">${busy ? '<div class="spin"></div>' : ''}<b>${esc(j.title)}${!['critique', 'vary'].includes(j.kind) && j.version ? ` · ${esc(j.version)}` : ''}</b><div class="grow"></div><span class="dim">${mm(j)}</span>
       ${many ? `<button class="btn small" data-act="jobtoggle">${open ? 'Hide' : 'Log'}</button>` : ''}
-      ${busy ? '<button class="btn small" data-act="cancel">Cancel</button>' : `${j.status !== 'done' && j.kind !== 'sketch' ? '<button class="btn small" data-act="retry" title="Run the same brief again with the model chosen below">Retry</button>' : ''}<button class="btn small" data-act="dismiss">Dismiss</button>`}</div>
+      ${busy ? '<button class="btn small" data-act="cancel">Cancel</button>' : `${j.status !== 'done' && !['sketch', 'vary'].includes(j.kind) ? '<button class="btn small" data-act="retry" title="Run the same brief again with the model chosen below">Retry</button>' : ''}<button class="btn small" data-act="dismiss">Dismiss</button>`}</div>
     <div class="dim" style="margin-top:4px">${esc(j.status === 'error' && j.error ? j.error.split('\n')[0].slice(0, 160) : j.phase)}${j.model ? ` · ${esc(j.model)} · ${esc(j.effort)}` : ''}</div>
     ${j.preview && busy && (open || many) ? `<img class="jobprev ${many && !open ? 'mini' : ''}" src="${j.preview}" alt="" title="The agent's latest check render">` : ''}
     ${open ? `<div class="joblog" data-log="${j.id}">${j.log.map((l) => `<div class="${l.k}">${esc(l.m)}</div>`).join('') || '<div class="dim">Starting...</div>'}</div>` : ''}</div>`;
-  }).join('');
+  }).join('') + (wait.length > 1 ? `<div class="card job jobhead"><b>${wait.length} more waiting</b><span class="dim grow">${fold ? esc(wait.map((j) => j.title.replace(/^\S+ /, '')).join(', ')) : ''}</span><button class="btn small" data-act="waittoggle">${fold ? 'Show' : 'Hide'}</button></div>` : '');
   for (const lg of el.querySelectorAll('.joblog')) { const s = scroll[lg.dataset.log]; lg.scrollTop = s === undefined || s === -1 ? lg.scrollHeight : s; }
   const vb = $('#vpBusy'), mine = S.asset ? activeJobsFor(S.asset.id) : [];
   vb.hidden = !mine.length;
@@ -1214,18 +1245,23 @@ async function watchJob(first) {
     }
     if (j.logLen < job.log.length) { job.log = []; continue; }   // the server restarted and began a new log
     if (!S.jobs.includes(job)) return;
+    const was = job.phase + job.preview;
     Object.assign(job, { ...j, log: job.log.concat(j.log) });
+    if (S.center === 'board' && was !== job.phase + job.preview) SETS.draw();
     if (['done', 'error', 'cancelled'].includes(j.status)) {
       job.final = true;
       await refreshAssets();
-      notify(j.status === 'done' ? (j.kind === 'critique' ? 'The AI review is ready.' : `${j.version} of ${j.title.replace(/^\S+ /, '')} is ready.`) : j.status === 'error' ? 'A Beshy job failed.' : '');
+      const va = S.assets.find((a) => a.id === j.asset), hid = SETS.hidden(va);
+      if (hid || j.kind === 'setcheck') { SETS.draw(); if (j.status === 'done' && (j.kind === 'setcheck' || !liveJobs().some((x) => x !== job && x.kind === j.kind))) notify(hid ? 'The variations are ready to compare.' : 'The set check is ready.'); }
+      else notify(j.status === 'done' ? (j.kind === 'critique' ? 'The AI review is ready.' : `${j.version} of ${j.title.replace(/^\S+ /, '')} is ready.`) : j.status === 'error' ? 'A Beshy job failed.' : '');
       if (j.status === 'done' && j.kind === 'critique') { dropJob(job); applyCritique(j); return; }
+      if (j.status === 'done' && j.kind === 'setcheck') { dropJob(job); renderRight(); SETS.lookDone(); return; }
       if (j.status === 'done') {
-        toast(`${j.version} is ready.`);
+        toast(hid ? `Variation ${va.vary.n} is ready.` : j.kind === 'sketch' ? `${va ? va.name : 'The model'} is ready.` : `${j.version} is ready.`);
         const mine = S.asset && S.asset.id === j.asset;
         dropJob(job);
         // With several takes running, stay put until the last one lands so the artist is not yanked around.
-        if ((mine && !activeJobsFor(j.asset).length) || (j.kind === 'sketch' && !liveJobs().length)) await selectAsset(j.asset, j.version);
+        if ((mine && !activeJobsFor(j.asset).length) || (j.kind === 'sketch' && !liveJobs().length && S.center !== 'board')) await selectAsset(j.asset, j.version);
         else { renderVersions(); renderRight(); }
       } else {
         if (j.status === 'error') toast(j.error || 'The revision failed.', true);
@@ -1243,7 +1279,7 @@ async function sendRevision(handoff = false) {
   if (!a || !S.vid) return;
   if (S.stage === 'review' && S.recipe.review.pass === 'notes' && !notes.length && !S.instruction.trim()) return toast('Mark something on the model or write an instruction first.', true);
   if (!handoff && !resolveTask(STAGES[S.stage].task)) return settingsDialog(false);
-  const saved = view.getCam(), groups = [];
+  const saved = view.getCam(), groups = [], around = SETS.contextWords();
   for (const n of notes) {
     let g = groups.find((x) => sameCam(x.cam, n.cam));
     if (!g) groups.push((g = { cam: n.cam, notes: [] }));
@@ -1265,6 +1301,7 @@ async function sendRevision(handoff = false) {
   view.setMode(prevMode); view.setCam(saved); S.active = prevActive; drawOverlay();
   const payload = {
     base: S.vid, shots, instruction: S.instruction, preserve: S.preserve, kind: STAGES[S.stage].task, recipe: recipePayload(), ai: aiPayload(STAGES[S.stage].task),
+    ...(around ? { around } : {}),
     notes: notes.map((n) => {
       const o = { n: n.n, kind: n.kind, text: n.text, shot: groups.findIndex((g) => g.notes.includes(n)) + 1, anchor: n.anchor };
       if (n.tris.length) {
@@ -1368,12 +1405,13 @@ function versionMenu(vid) {
   const a = S.asset, v = a && a.versions.find((x) => x.id === vid);
   if (!v) return;
   const when = v.created ? new Date(v.created * 1000).toLocaleString() : '';
-  const kind = { import: 'Imported', revise: 'Revision', sketch: 'Built from sketch', retopo: 'Retopology', uv: 'UV unwrap', texture: 'Texture', rig: 'Rig', cleanup: 'Mesh cleanup', agent: 'Returned by an agent', gameready: 'Game-ready pass', parts: 'Split into parts' }[v.kind] || '';
+  const kind = { import: 'Imported', revise: 'Revision', sketch: 'Built from sketch', retopo: 'Retopology', uv: 'UV unwrap', texture: 'Texture', rig: 'Rig', cleanup: 'Mesh cleanup', agent: 'Returned by an agent', gameready: 'Game-ready pass', parts: 'Split into parts', vary: 'Variation' }[v.kind] || '';
   const m = modal(`<div class="dhead" data-narrow>${esc(a.name)} ${vid}</div>
     <div class="dsub">${esc([kind, v.base ? 'from ' + v.base : '', v.model ? `${v.model}, ${v.effort} effort` : '', v.seconds ? `${Math.round(v.seconds / 60) || 1} min` : '', when].filter(Boolean).join(' · '))}</div>
     <div class="dbody">${v.usage ? `<div class="use"><b>${fmtUse(v.usage)}</b><small>${fmtTok(v.usage.input)} read, ${fmtTok(v.usage.cached)} re-read from cache, ${fmtTok(v.usage.output)} written.${v.usage.priced ? ' ' + esc(COST_NOTE) : ''}</small></div>` : ''}${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
     <div class="menu"><button class="btn" data-m="export">${ic('download')} Export this version...</button>
       ${v.rerun ? `<button class="btn" data-m="rerun" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} Run this brief again as a new version</button>` : ''}
+      <button class="btn" data-m="vary">${ic('branch')} Make variations...</button>
       <button class="btn" data-m="like">${ic('plus')} New from this version...</button>
       <button class="btn" data-m="open">${ic('cube')} Open in Blender</button>
       <button class="btn" data-m="refresh">${ic('undo')} Reload after editing in Blender</button>
@@ -1387,6 +1425,7 @@ function versionMenu(vid) {
     try {
       if (act === 'export') return exportDialog(vid);
       if (act === 'like') return newFrom(a, vid);
+      if (act === 'vary') { S.varyBase = vid; return SETS.openVary(SETS.hidden(a) ? a.vary.asset : a.id); }
       if (act === 'rerun') { const j = await api(`/api/assets/${a.id}/versions/${vid}/rerun`, { ai: aiPayload(v.kind) }); toast('Running the same brief again. It lands as a new version.'); return watchJob(j.job); }
       if (act === 'open') { await api(`/api/assets/${a.id}/versions/${vid}/open`, {}); return toast(`Opening ${vid} in Blender. Save there and Beshy picks the change up when you come back.`); }
       if (act === 'reveal') return api(`/api/assets/${a.id}/versions/${vid}/reveal`, {});
@@ -1504,7 +1543,7 @@ function addLike(a, version) { SK.like = SK.like.filter((x) => x.asset !== a.id)
 function likeRows() {
   const pid = curProject(), taken = SK.like.map((x) => x.asset), words = (SK.likeQ || '').toLowerCase().split(/\s+/).filter(Boolean);
   const pname = (a) => (S.projects.find((p) => p.id === a.project) || {}).name || '';
-  const hits = S.assets.filter((a) => a.versions.length && !taken.includes(a.id))
+  const hits = SETS.lib().filter((a) => a.versions.length && !taken.includes(a.id))
     .map((a) => ({ a, where: [a.project !== pid ? pname(a) : '', a.folder].filter(Boolean).join(' / ') }))
     .filter(({ a, where }) => { const t = `${a.name} ${where} ${pname(a)}`.toLowerCase(); return words.every((w) => t.includes(w)); });
   // This project's models first, then names that start with what was typed, then by name.
@@ -1522,7 +1561,7 @@ function newProject() {
 }
 // Opens the New page with this version as the style to match. Anything already typed there stays.
 function newFrom(a, vid) {
-  SK.like = []; addLike(a, vid);
+  SK.like = []; addLike(a, vid); SETS.listMode = false;
   if (a.folder) SK.folder = a.folder;
   setCenter('sketch');
   $('#right').scrollTop = 0;
@@ -1592,34 +1631,50 @@ document.addEventListener('change', async (e) => {
   for (const f of e.target.files) if (skRefs.length < 6) skRefs.push({ name: f.name, data: await readFile(f) });
   renderRight();
 });
+// A redraw of the right panel must not take the cursor away from someone typing in it.
+function keepFocus() {
+  const f = document.activeElement, sel = !$('#right').contains(f) ? '' : f.id ? '#' + f.id : f.dataset.sk ? `[data-sk=${f.dataset.sk}]` : f.dataset.vy ? `[data-vy=${f.dataset.vy}]` : '';
+  const at = sel && ['text', 'textarea'].includes(f.type) ? f.selectionStart : null;
+  return () => {
+    const back = sel && $('#right').querySelector(sel);
+    if (back) { back.focus({ preventScroll: true }); if (typeof at === 'number') back.setSelectionRange(at, at); }
+  };
+}
 function renderSketchPanel() {
   const folders = [...new Set(S.assets.map((a) => a.folder).filter(Boolean))];
   const busy = jobsFull(), pid = newProject();
-  // A finished job can redraw this form while someone is typing in it: put the cursor back afterwards.
-  const f = document.activeElement, fsel = !$('#right').contains(f) ? '' : f.id ? '#' + f.id : f.dataset.sk ? `[data-sk=${f.dataset.sk}]` : '';
-  const at = fsel && f.type !== 'range' ? f.selectionStart : null;
+  const back = keepFocus(), many = SETS.listMode, only = (h) => (many ? '' : h);
   $('#right').innerHTML = `<div class="panel" style="flex:none"><div class="rhead">${ic('spark')} New model</div></div>
     <div id="jobCard"></div>
-    <div class="card"><div class="dim" style="margin-bottom:10px">Start a model from a description, concept art, a sketch, or any mix of them. The AI builds a first version in Blender${pid ? ' in the project <b>' + esc((S.projects.find((p) => p.id === pid) || {}).name || '') + '</b>, following its art direction' : ''}. Then review it like any other model. The canvas on the left is optional.</div>
-      <label class="field"><span>Name</span><input data-sk="name" value="${esc(SK.name)}" placeholder="Rescue radio" spellcheck="false"></label>
+    <div class="card"><div class="seg wide" style="margin-bottom:12px"><button data-skmode="one" class="${many ? '' : 'on'}">One model</button><button data-skmode="list" class="${many ? 'on' : ''}">A list of models</button></div>
+      <div class="dim" style="margin-bottom:10px">${many ? `Type or paste what you need on the left. Everything here applies to all of them${pid ? ', and they land in the project <b>' + esc((S.projects.find((p) => p.id === pid) || {}).name || '') + '</b>' : ''}.</div>` : `Start a model from a description, concept art, a sketch, or any mix of them. The AI builds a first version in Blender${pid ? ' in the project <b>' + esc((S.projects.find((p) => p.id === pid) || {}).name || '') + '</b>, following its art direction' : ''}. Then review it like any other model. The canvas on the left is optional.</div>`}
+      ${only(`<label class="field"><span>Name</span><input data-sk="name" value="${esc(SK.name)}" placeholder="Rescue radio" spellcheck="false"></label>`)}
       <label class="field"><span>Folder (optional)</span><input data-sk="folder" value="${esc(SK.folder)}" list="folders" placeholder="Gear" spellcheck="false"><datalist id="folders">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
-      <label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
-      <label class="field"><span>What is it?</span><textarea data-sk="prompt" rows="4" placeholder="A chunky handheld rescue radio with an orange push-to-talk button and a rubber bumper." spellcheck="false">${esc(SK.prompt)}</textarea></label>
+      ${many ? `<label class="field"><span>What they have in common (optional)</span><textarea id="lsCommon" rows="3" placeholder="Props for an old fishing harbour. Worn and salty." spellcheck="false">${esc(SETS.LIST.common)}</textarea></label>` : ''}
+      ${only(`<label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
+      <label class="field"><span>What is it?</span><textarea data-sk="prompt" rows="4" placeholder="A chunky handheld rescue radio with an orange push-to-talk button and a rubber bumper." spellcheck="false">${esc(SK.prompt)}</textarea></label>`)}
       ${likeField()}
-      <div class="field"><span>Concept art (optional, up to 6 images)</span></div>
+      ${many && !SK.like.length ? `<label class="check" style="margin-bottom:12px" title="The others wait for it, then match its proportions, edges, materials and level of detail"><input type="checkbox" id="lsFollow" ${SETS.LIST.follow ? 'checked' : ''}> Build the first one first, then match the rest to it</label>` : ''}
+      ${only(`<div class="field"><span>Concept art (optional, up to 6 images)</span></div>
       <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px">${skRefs.map((r, i) => `<span style="position:relative"><img src="${r.data}" title="${esc(r.name)}" style="width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--line)"><button class="iconbtn" data-skrefdel="${i}" title="Remove" style="position:absolute;top:0;right:0;background:var(--panel)">&times;</button></span>`).join('')}
-        ${skRefs.length < 6 ? '<button class="btn small" id="skRefAdd" style="height:64px">Add image</button>' : ''}<input type="file" id="skRefFile" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
+        ${skRefs.length < 6 ? '<button class="btn small" id="skRefAdd" style="height:64px">Add image</button>' : ''}<input type="file" id="skRefFile" accept="image/png,image/jpeg,image/webp" multiple hidden></div>`)}
       ${SK.like.length ? '' : `<label class="field"><span>Art style (remembered)</span><textarea data-sk="style" rows="3" placeholder="Stylised, chunky, bevelled forms; matte painted plastic..." spellcheck="false">${esc(SK.style)}</textarea></label>
       <label class="field"><span>Corner radius</span><input type="range" min="0" max="100" data-sk="bevel" value="${esc(SK.bevel)}"></label><div class="rangelbl"><span>sharp</span><span>soft</span></div>
       <label class="field" style="margin-top:8px"><span>Level of detail</span><input type="range" min="0" max="100" data-sk="detail" value="${esc(SK.detail)}"></label><div class="rangelbl"><span>blockout</span><span>fully detailed</span></div>
       <div class="field" style="margin:8px 0 4px"><span>Palette (optional)</span></div>
       <div class="pal">${SK.palette.map((c, i) => `<span class="sw"><input type="color" data-pal="${i}" value="${esc(c)}"><button data-paldel="${i}" title="Remove">×</button></span>`).join('')}
         <button class="btn small" id="palAdd" ${SK.palette.length >= 8 ? 'disabled' : ''}>${ic('plus')} Colour</button></div>`}
-      <button class="btn primary big" id="btnBuild" ${busy ? 'disabled' : ''}>${ic('spark')} Build model</button>
+      <button class="btn primary big" id="${many ? 'btnBuildList' : 'btnBuild'}" ${busy ? 'disabled' : ''}>${ic('spark')} Build model</button>
       ${aiPicker('sketch', false)}</div>`;
-  const back = fsel && $('#right').querySelector(fsel);
-  if (back) { back.focus({ preventScroll: true }); if (typeof at === 'number') back.setSelectionRange(at, at); }
+  back();
+  if (many) SETS.draw();
   renderJob();
+}
+async function sendList() {
+  $('#btnBuildList').disabled = true;
+  await SETS.sendList({ folder: SK.folder.trim(), project: newProject(), ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), ai: aiPayload('sketch') }, 'sketch');
+  SK.like = []; SK.likeQ = '';
+  renderRight();
 }
 async function sendSketch() {
   skStash();
@@ -1637,7 +1692,9 @@ async function sendSketch() {
 function setCenter(c) {
   S.center = c;
   $('#reviewPane').hidden = c !== 'review';
-  $('#sketchPane').hidden = c !== 'sketch';
+  $('#sketchPane').hidden = c !== 'sketch' || SETS.listMode;
+  $('#boardPane').hidden = !SETS.onPage();
+  SETS.draw();
   if (c === 'sketch') { renderSketchSeg(); if (!skDirty) sketchClear(); }
   renderRight();
 }
@@ -1927,7 +1984,8 @@ function assetDialog(id) {
     try { await api(`/api/assets/${a.id}/update`, { name: $('#aName', m).value.trim() || a.name, folder: $('#aFolder', m).value.trim(), project: $('#aProj', m) ? $('#aProj', m).value : (a.project || '') }); closeModal(); await refreshAssets(); renderCrumb(); } catch (e) { fail(e); }
   };
   $('#aDel', m).onclick = async () => {
-    if (!confirm(`Delete "${a.name}" and all ${a.versions.length} of its versions from Beshy? The file you imported is not touched.`)) return;
+    const nv = SETS.count(a.id);
+    if (!confirm(`Delete "${a.name}" and all ${a.versions.length} of its versions from Beshy?${nv ? ` Its ${nv} variation${nv === 1 ? '' : 's'} you have not kept go too.` : ''} The file you imported is not touched.`)) return;
     try {
       await api(`/api/assets/${a.id}/delete`, {}); closeModal();
       if (S.asset && S.asset.id === a.id) { S.asset = null; S.vid = null; S.notes = []; view.clear(); view2.clear(); renderVersions(); renderRefs(); renderEmpty(); drawOverlay(); renderRight(); $('#vpInfo').innerHTML = ''; }
@@ -1994,7 +2052,7 @@ $('#tools').addEventListener('click', (e) => {
 $('#btnFrame').onclick = () => view.frame('persp');
 $('#btnGrid').onclick = (e) => { view.showGrid = !view.showGrid; e.currentTarget.classList.toggle('on', view.showGrid); view.request(); };
 $('#btnImport').onclick = () => importDialog().catch(fail);
-$('#btnSketch').onclick = () => setCenter('sketch');
+$('#btnSketch').onclick = () => { SETS.listMode = false; setCenter('sketch'); };
 $('#btnSettings').onclick = $('#aiChip').onclick = () => settingsDialog(false);
 $('#btnHelp').onclick = helpDialog;
 $('#btnPhone').onclick = () => phoneDialog().catch(fail);
@@ -2033,6 +2091,8 @@ document.addEventListener('keydown', (e) => {
 async function saveReviewNow() {
   if (S.asset && S.vid) await api(`/api/assets/${S.asset.id}/versions/${S.vid}/review`, { notes: S.notes, preserve: S.preserve, instruction: S.instruction });
 }
+const SETS = initSets({ S, $, $$, api, toast, fail, ic, esc, fileUrl, view, view2, aiPicker, aiPayload, resolveTask, MAX_JOBS, liveJobs, jobsFull, refresh: refreshAssets, drawOverlay, selectAsset, setCenter,
+  setStage, renderRight, renderJob, watchJob, settingsDialog, modal, closeModal, askNotify, toolVersion, saveReviewSoon, keepFocus });
 async function boot() {
   buildChrome();
   S.state = await api('/api/state');
@@ -2040,7 +2100,7 @@ async function boot() {
   await refreshAssets();
   renderVersions(); renderRefs(); renderEmpty(); renderRight();
   const last = new URLSearchParams(location.hash.slice(1)).get('asset') || localStorage.getItem('beshy.asset');
-  const pick = S.assets.find((a) => a.id === last && a.versions.length) || S.assets.find((a) => a.versions.length);
+  const pick = S.assets.find((a) => a.id === last && a.versions.length) || SETS.lib().find((a) => a.versions.length);
   if (pick) await selectAsset(pick.id);
   for (const j of S.state.jobs) watchJob(j);
   if (!S.state.settings.onboarded) settingsDialog(true);
@@ -2199,6 +2259,9 @@ async function selfTest() {
   if (t === 'shots') { $('[data-lt="shots"]').click(); return; }
   if (t === 'wipe') { $('#cmpToggle').checked = true; S.compare = true; $('#cmpMode').value = 'wipe'; renderVersions(); await syncCompare(); return; }
   if (t === 'settings') return settingsDialog(false);
+  if (t === 'vary') { SETS.openVary(S.asset.id); return; }
+  if (t === 'set') { SETS.openSet(); return; }
+  if (t === 'list') { SETS.LIST.text = hp.get('list') || 'Crate, 60 cm: wooden, with iron corners\nBarrel, 90 cm\nLantern, 35 cm: brass with a wire handle\nToolbox'; SETS.listMode = true; setCenter('sketch'); return; }
   if (t === 'phone') return phoneDialog();
   if (t === 'import') return importDialog();
   if (t === 'sketch') { setCenter('sketch'); skx.strokeStyle = '#2a2724'; skx.lineWidth = 4; skx.strokeRect(500, 300, 400, 500); skDirty = true; return; }

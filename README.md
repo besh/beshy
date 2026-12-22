@@ -10,6 +10,8 @@ you are already signed in to (Claude via Claude Code, OpenAI via Codex). No API 
 ![The agent building it in Blender](docs/building.png)
 ![Mark what you want changed](docs/revise.png)
 ![The revised version](docs/revised.png)
+![Variations of a model, side by side](docs/variations.png)
+![Set check: which models do not match the rest](docs/set-check.png)
 ![Retopology tab](docs/retopology.png)
 ![UV tab](docs/uv.png)
 
@@ -100,6 +102,16 @@ this yet, so install 0.10.0 by hand once. On a Mac, the first update may ask for
   and get a first version built from nothing, as one welded, watertight mesh with a material slot per colour.
 - **Match the style of** (New page, or **New from this** while viewing a model): search for and pick up to three of your models and the
   new one is built as a different object from the same set, taking its proportions, edges, materials and detail level from them.
+- **Variations** (top bar) makes up to six takes on a model, from *same thing, new details* to *same family, new design*. Lock what must stay
+  (size, colours, silhouette, part layout, or anything you type). They come back side by side as quick roughs: **Finish** the good ones,
+  **Keep** them as their own models, make one the original's next version, or combine them in words ("the body from 2 with the handle from 4").
+- **In context** (the person button above the viewport) shows the model next to a 1.75 m person, in a room, and beside your other models.
+  Small things are put on a table. None of it becomes part of the model, but your marked-up pictures show it, so "too big next to the crate" makes sense to the AI.
+- **A list of models** (New page): paste a list such as `Crate, 60 cm: wooden, with iron corners`, one per line, set the style once and queue them all.
+  Beshy can build the first one first and match the rest to it.
+- **Set check** (the shield next to the project picker) compares the models of a project: triangle counts, wrong units, colours nothing else uses, missing UVs,
+  too many materials, models that float or sit off their origin. Each finding has a fix button. This part uses no AI and takes seconds. **Ask the AI to look** adds one
+  run that judges real-world size, style, level of detail and finish.
 - **Export** writes FBX, GLB, OBJ, STL, a `.blend` or a turntable MP4 to any folder, optionally with LOD files at 50%, 25% and 12%.
 - **Turntable** (R, or the spin button) orbits the model in the viewport.
 - **Open in Blender** opens the selected version's `.blend` for hand edits. Beshy reloads the
@@ -133,12 +145,13 @@ Funnel, which would make the address public. Notifications pass through Apple, G
 
 The gear (top right) shows what was detected on this computer. Choose the default subscription,
 each subscription's default model and effort, and optional per-task overrides
-(revise, sketch, retopology, UV, texture, suggest notes). **Scan again** picks up a subscription
+(revise, sketch, variations, retopology, UV, texture, suggest notes, set check). **Scan again** picks up a subscription
 you install or sign in to later.
 
 ## Layout
 
     server/beshy_server.py   local web server + job runner (stdlib only, runs on Blender's Python)
+    server/beshy_sets.py     variations and the set check
     server/beshy_phone.py    the separate, restricted server that paired phones use (off by default)
     server/beshy_os.py       everything that differs between Windows and macOS
     tools/beshy_blender.py   Blender worker: import, export, render, inspect
