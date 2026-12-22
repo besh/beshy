@@ -8,7 +8,7 @@ import base64, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, 
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import beshy_os, beshy_phone
+import beshy_os, beshy_phone, beshy_usage
 from beshy_os import NOWIN, kill_tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -316,6 +316,14 @@ def version_dir(aid, vid):
     return os.path.join(asset_dir(aid), "versions", vid)
 
 
+def count_tokens(d):
+    """Never lets a counting problem spoil a finished job."""
+    try:
+        beshy_usage.count(d)
+    except Exception:
+        log("could not count tokens", traceback.format_exc())
+
+
 def list_versions(aid):
     vroot = os.path.join(asset_dir(aid), "versions")
     out = []
@@ -326,6 +334,7 @@ def list_versions(aid):
                 continue
             d = os.path.join(vroot, v)
             meta["id"] = v
+            meta["usage"] = beshy_usage.of(d)
             meta["t"] = int(os.path.getmtime(os.path.join(d, "model.glb"))) if os.path.exists(os.path.join(d, "model.glb")) else 0
             out.append(meta)
     return out
@@ -339,6 +348,7 @@ def load_asset(aid):
     rd = os.path.join(asset_dir(aid), "refs")
     a["refs"] = sorted(os.listdir(rd)) if os.path.isdir(rd) else []
     a["status"], a["statusText"] = asset_status(a)
+    a["usage"] = beshy_usage.of_asset(asset_dir(aid))
     return a
 
 
@@ -1348,6 +1358,7 @@ def job_thread(job, payload, resume=False):
             job.say("sys", "The AI session could not be reopened, so a new one is continuing from the files.")
             job.session = ""
             result = run_agent(job, d, provider, model, effort, True)
+        count_tokens(d)
         if job.kind == "critique":
             job.result = {"notes": read_critique(d), "base": payload["base"]}
             sp = os.path.join(d, "SUMMARY.md")
@@ -1394,6 +1405,7 @@ def job_thread(job, payload, resume=False):
         log("job failed", job.id, traceback.format_exc())
     finally:
         job.ended = time.time()
+        count_tokens(d)     # stopped and failed runs used tokens too
         try:
             beshy_phone.job_ended(job)
         except Exception:
@@ -2203,6 +2215,7 @@ def main():
     log("Beshy server on", PORT, "workspace", WORK)
     threading.Thread(target=detect_all, daemon=True).start()
     beshy_phone.init(sys.modules[__name__])
+    threading.Thread(target=beshy_usage.count_all, args=(ASSETS, log), daemon=True).start()
     recover_jobs()   # before serving, so a waiting window finds its jobs on the first reply
     if "--stay" not in sys.argv:
         threading.Thread(target=idle_watch, args=(httpd,), daemon=True).start()

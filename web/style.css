@@ -300,6 +300,7 @@ input[type=range] { accent-color: var(--acc); width: 110px; }
 .pairbox { display: flex; gap: 18px; align-items: center; background: var(--panel2); border-radius: 12px; padding: 14px; margin-top: 12px; }
 .qr { width: 190px; flex: none; background: #fff; border-radius: 10px; overflow: hidden; line-height: 0; } .qr svg { width: 100%; height: auto; }
 .paircode { font-size: 30px; font-weight: 700; letter-spacing: 2px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.use { background: var(--panel2); border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; } .use small { display: block; color: var(--dim); margin-top: 3px; }
 .likepick input { width: 100%; }
 .likelist { display: none; max-height: 300px; overflow-y: auto; margin-top: 4px; background: #17181a; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
 .likepick:focus-within .likelist { display: block; }

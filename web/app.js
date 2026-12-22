@@ -656,7 +656,23 @@ async function selectVersion(vid, frame = false) {
 function renderInfo() {
   const v = S.asset && S.asset.versions.find((x) => x.id === S.vid);
   const st = v && v.stats;
-  $('#vpInfo').innerHTML = st ? `${esc(S.vid)} &nbsp;·&nbsp; ${Number(st.triangles || 0).toLocaleString()} tris<br>${(st.size || []).map((n) => (+n).toFixed(2)).join(' × ')} m` : '';
+  $('#vpInfo').innerHTML = st ? `${esc(S.vid)} &nbsp;·&nbsp; ${Number(st.triangles || 0).toLocaleString()} tris<br>${(st.size || []).map((n) => (+n).toFixed(2)).join(' × ')} m${useLines()}` : '';
+}
+// What AI runs used. Claude Code also says what the same work costs at API list prices; Codex reports tokens only.
+const COST_NOTE = 'The dollar figure is what the work would cost at API list prices. On a subscription you are not billed that amount; the run counts towards your plan\'s limits.';
+const fmtTok = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(n)) + ' tokens';
+const fmtUse = (u) => fmtTok(u.total) + (u.priced ? ` · $${u.cost.toFixed(2)}${u.priced < u.runs ? '+' : ''} at API prices` : '');
+function useLines() {
+  const a = S.asset, v = a.versions.find((x) => x.id === S.vid), u = v && v.usage;
+  return (u ? `<br>${fmtUse(u)}` : '') + (a.usage && a.usage.runs > (u ? u.runs : 0) ? `<br>All runs: ${fmtUse(a.usage)}` : '');
+}
+// The middle value of your own past runs with an AI model, for this kind of task when there are enough of them.
+function usualUse(model, task) {
+  const all = S.assets.flatMap((a) => a.versions).filter((v) => v.usage && v.model === model), same = all.filter((v) => v.kind === task);
+  const us = (same.length >= 3 ? same : all).map((v) => v.usage);
+  if (!us.length) return '';
+  const mid = (k) => us.map((u) => u[k] / u.runs).sort((x, y) => x - y)[Math.floor(us.length / 2)];
+  return `Usually ${fmtTok(Math.round(mid('total')))}${us.every((u) => u.priced) ? ` · $${mid('cost').toFixed(2)} at API prices` : ''} per run`;
 }
 function renderCrumb() {
   const a = S.asset;
@@ -686,7 +702,7 @@ function renderVersions() {
   let h = '';
   if (a) {
     for (const v of a.versions) {
-      const tip = [v.id, v.title, v.model ? `${v.model} (${v.effort})` : ''].filter(Boolean).join(' - ');
+      const tip = [v.id, v.title, v.model ? `${v.model} (${v.effort})` : '', v.usage ? fmtUse(v.usage) : ''].filter(Boolean).join(' - ');
       h += `<div class="ver ${v.id === S.vid ? 'sel' : ''} ${S.compare && v.id === S.cmpVid && v.id !== S.vid ? 'cmp' : ''}" data-v="${v.id}" title="${esc(tip)}">
         <img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span>${v.id}${{ retopo: ' · topo', uv: ' · UV', texture: ' · tex', rig: ' · rig', cleanup: ' · fix', agent: ' · agent', gameready: ' · game', parts: ' · parts' }[v.kind] || (v.variant && v.variant.n > 1 ? ` · T${v.variant.i}` : '')}</span><button class="vm" data-vm="${v.id}" title="Export, delete and more">⋯</button></div>`;
     }
@@ -827,14 +843,14 @@ const aiPayload = (task) => { const e = effAI(task); return e && e.over ? { prov
 function aiPicker(task, takes) {
   const e = effAI(task);
   if (!e) return `<div class="using"><a data-act="settings">Choose an AI subscription</a></div>`;
-  const ps = S.state.providers.filter(ready), allowed = e.p.effortsByModel[e.model] || e.p.efforts;
+  const ps = S.state.providers.filter(ready), allowed = e.p.effortsByModel[e.model] || e.p.efforts, usual = usualUse(e.model, task);
   const short = (l) => l.replace(/^Claude /, '').replace(/ \(.*\)$/, '');
   return `<div class="aipick" data-aitask="${task}">
     <select data-ai="provider" title="Subscription for this send">${ps.map((p) => `<option value="${p.id}" ${p.id === e.p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
     <select data-ai="model" title="Model for this send">${e.p.models.map((m) => `<option value="${esc(m.id)}" ${m.id === e.model ? 'selected' : ''}>${esc(short(m.label || m.id))}</option>`).join('')}<option value="+other">Other model id...</option></select>
     <select data-ai="effort" title="Effort for this send">${allowed.map((x) => `<option ${x === e.effort ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
     ${takes ? `<select id="takes" title="Run several agents on the same brief and keep the take you like best">${[1, 2, 3].map((n) => `<option value="${n}" ${n === S.takes ? 'selected' : ''}>${n} take${n > 1 ? 's' : ''}</option>`).join('')}</select>` : ''}</div>
-    <div class="using">${e.over ? `Changed for this session only. <a data-act="aireset">Use my defaults</a>` : `Your default for this task. <a data-act="settings">Settings</a>`}</div>`;
+    <div class="using">${e.over ? `Changed for this session only. <a data-act="aireset">Use my defaults</a>` : `Your default for this task. <a data-act="settings">Settings</a>`}${usual ? `<br><span title="${esc('Based on your own past runs with this model. ' + COST_NOTE)}">${usual}${takes && S.takes > 1 ? `, times ${S.takes} takes` : ''}</span>` : ''}</div>`;
 }
 function renderChips() {
   const b = S.state.blender;
@@ -1355,7 +1371,7 @@ function versionMenu(vid) {
   const kind = { import: 'Imported', revise: 'Revision', sketch: 'Built from sketch', retopo: 'Retopology', uv: 'UV unwrap', texture: 'Texture', rig: 'Rig', cleanup: 'Mesh cleanup', agent: 'Returned by an agent', gameready: 'Game-ready pass', parts: 'Split into parts' }[v.kind] || '';
   const m = modal(`<div class="dhead" data-narrow>${esc(a.name)} ${vid}</div>
     <div class="dsub">${esc([kind, v.base ? 'from ' + v.base : '', v.model ? `${v.model}, ${v.effort} effort` : '', v.seconds ? `${Math.round(v.seconds / 60) || 1} min` : '', when].filter(Boolean).join(' · '))}</div>
-    <div class="dbody">${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
+    <div class="dbody">${v.usage ? `<div class="use"><b>${fmtUse(v.usage)}</b><small>${fmtTok(v.usage.input)} read, ${fmtTok(v.usage.cached)} re-read from cache, ${fmtTok(v.usage.output)} written.${v.usage.priced ? ' ' + esc(COST_NOTE) : ''}</small></div>` : ''}${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
     <div class="menu"><button class="btn" data-m="export">${ic('download')} Export this version...</button>
       ${v.rerun ? `<button class="btn" data-m="rerun" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} Run this brief again as a new version</button>` : ''}
       <button class="btn" data-m="like">${ic('plus')} New from this version...</button>

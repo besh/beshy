@@ -34,7 +34,7 @@ open("edit.py", "w").write("import bpy\nfor o in bpy.data.objects: o.scale *= 1.
 say(type="assistant", message={"content": [{"type": "tool_use", "name": "Bash", "input": {"command": '"%s" -b model.blend --python edit.py' % blender}}]})
 r = subprocess.run([blender, "-b", "model.blend", "--python", "edit.py"], capture_output=True, text=True)
 open("SUMMARY.md", "w").write("Made it larger.")
-say(type="result", result="Done", is_error=False)
+say(type="result", result="Done", is_error=False, total_cost_usd=1.25, modelUsage={"m": {"inputTokens": 10, "cacheCreationInputTokens": 90, "cacheReadInputTokens": 800, "outputTokens": 100}})
 '''
 
 
@@ -130,6 +130,9 @@ def main():
         j = until(lambda: next((x for x in [call("/api/jobs/%s?since=0" % jid)] if (x.get("job") or x).get("status") in ("done", "error")), None), 240) or {}
         j = j.get("job") or j
         check("a revision runs and lands as " + vid, j.get("status") == "done" and os.path.exists(os.path.join(vd, vid, "thumb.png")), "" if j.get("status") == "done" else j)
+        a = next(x for x in call("/api/assets")["assets"] if x["id"] == aid)
+        want = {"runs": 1, "input": 100, "cached": 800, "output": 100, "total": 1000, "cost": 1.25, "priced": 1}
+        check("tokens and cost are counted", a["versions"][-1]["usage"] == want and a["usage"] == want, a["usage"])
         tools = [x["m"] for x in j.get("log", []) if x["k"] == "tool"]
         check("job log hides long paths", tools == ["blender -b model.blend --python edit.py"], tools)
 
