@@ -26,5 +26,6 @@ jobs:
         shell: bash
         env: { UPDATE_FROM_GITHUB: '1' }
         run: |
-          PY=$(ls /Applications/Blender.app/Contents/Resources/*/python/bin/python3.* "/c/Program Files/Blender Foundation"/*/*/python/bin/python.exe 2>/dev/null | grep -v config | head -1)
+          PY=$(ls /Applications/Blender.app/Contents/Resources/*/python/bin/python3.* "/c/Program Files/Blender Foundation"/*/*/python/bin/python.exe 2>/dev/null | grep -v config | head -1 || true)
+          test -n "$PY"
           "$PY" -B tests/update.py
