@@ -2207,7 +2207,7 @@ def main():
     if "--stay" not in sys.argv:
         threading.Thread(target=idle_watch, args=(httpd,), daemon=True).start()
     if not headless:
-        open_window()
+        threading.Thread(target=open_window, daemon=True).start()    # on a Mac this waits for the browser, which waits for us
     httpd.serve_forever()
 
 

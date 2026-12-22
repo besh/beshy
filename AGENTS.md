@@ -5,7 +5,7 @@ other projects (T3 threads, terminals) that need to pick models up from Beshy or
 
 ## Where things are
 
-`<workspace>` is `Documents\Beshy` for an installed copy, or `workspace\` beside the code when run from
+`<workspace>` is `Documents\Beshy` for an installed copy (`~/Beshy` on a Mac), or `workspace\` beside the code when run from
 source (`E:\Beshy\workspace` on Dave's PC). `GET /api/ping` returns the exact path in `workspace`.
 
     <workspace>\assets\<asset-id>\asset.json                 name, folder, source, saved views

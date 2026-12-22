@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Beshy: draw on a 3D model, let AI revise it in Blender</title>
-<meta name="description" content="Beshy is a free Windows app that turns sketches and marked-up notes into 3D model revisions, using Blender and the Claude or OpenAI subscription you already have.">
+<meta name="description" content="Beshy is a free app for Windows and Mac that turns sketches and marked-up notes into 3D model revisions, using Blender and the Claude or OpenAI subscription you already have.">
 <meta property="og:title" content="Beshy">
 <meta property="og:description" content="Draw on a 3D model, say what is wrong, and let an AI agent revise it in Blender.">
 <meta property="og:image" content="https://besh.github.io/beshy/revise.png">
@@ -89,9 +89,10 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--d
 
 <div class="hero">
   <h1>Draw on a 3D model. <em>Let AI fix it in Blender.</em></h1>
-  <p class="lede">Beshy is a free Windows app for iterating on 3D models. Sketch an idea or mark up what is wrong, and an AI agent does the Blender work using the Claude or OpenAI subscription you already pay for.</p>
+  <p class="lede">Beshy is a free app for Windows and Mac for iterating on 3D models. Sketch an idea or mark up what is wrong, and an AI agent does the Blender work using the Claude or OpenAI subscription you already pay for.</p>
   <div class="btns">
     <a class="btn primary" href="https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe">Download for Windows</a>
+    <a class="btn primary" href="https://github.com/besh/beshy/releases/latest/download/Beshy.dmg">Download for Mac</a>
     <a class="btn" href="https://github.com/besh/beshy">View on GitHub</a>
   </div>
   <img class="shot" src="revise.png" alt="Beshy review tab: a 3D radio with a circle, a box and an arrow drawn on it, and the three numbered notes beside it" width="3360" height="2000">
@@ -138,14 +139,14 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--d
   </div>
 
   <figure style="margin:56px 0 0"><img class="shot" src="compare.png" alt="Two versions of a radio split by a line with a round drag handle" width="3360" height="2000" loading="lazy"><figcaption>Compare: drag the handle to wipe between two versions, from any angle</figcaption></figure>
-  <figure style="margin:56px 0 0"><img class="shot" src="phone.png" alt="Beshy on a phone: reviewing a model, comparing two versions, and a circled part with a typed note" loading="lazy"><figcaption>On your phone: review, compare, approve and send notes over Tailscale or home Wi-Fi. The PC does the work.</figcaption></figure>
+  <figure style="margin:56px 0 0"><img class="shot" src="phone.png" alt="Beshy on a phone: reviewing a model, comparing two versions, and a circled part with a typed note" loading="lazy"><figcaption>On your phone: review, compare, approve and send notes over Tailscale or home Wi-Fi. The computer does the work.</figcaption></figure>
 </section>
 
 <section id="features">
   <h2>What it does</h2>
-  <p class="sub">Everything runs on your PC. Your models stay in a local library, and every step is kept as a version.</p>
+  <p class="sub">Everything runs on your computer. Your models stay in a local library, and every step is kept as a version.</p>
   <div class="grid">
-    <div class="card"><h3>Bring your own AI</h3><p>Uses Claude Code or Codex as installed and signed in on your PC. No API keys. Pick the subscription, model and effort for each send.</p></div>
+    <div class="card"><h3>Bring your own AI</h3><p>Uses Claude Code or Codex as installed and signed in on your computer. No API keys. Pick the subscription, model and effort for each send.</p></div>
     <div class="card"><h3>Takes and parallel jobs</h3><p>Ask for two or three takes on the same brief. Up to four agents work at once, and more wait in a queue.</p></div>
     <div class="card"><h3>Versions and compare</h3><p>Compare any two versions as an overlay or a side-by-side wipe. Save camera shots so each version is judged from the same angle.</p></div>
     <div class="card"><h3>Retopology</h3><p>Wireframe view and triangle counts. Ask for a triangle target or clean quads, keeping UVs and textures working.</p></div>
@@ -163,15 +164,16 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 44px; color: var(--d
 
 <section id="start">
   <h2>Get started</h2>
-  <p class="sub">A small installer sets everything up. Beshy runs on the Python that ships inside Blender, so there is nothing else to install.</p>
+  <p class="sub">Beshy runs on the Python that ships inside Blender, so there is nothing else to install.</p>
   <ol class="start">
-    <li>Have <strong>Windows 10 or 11</strong>. Beshy uses <strong>Blender 4.2 or newer</strong> (tested on 4.5) and <strong>Edge or Chrome</strong>.</li>
+    <li>Have <strong>Windows 10 or 11</strong>, or a <strong>Mac</strong> with macOS 11 or newer. Beshy uses <strong>Blender 4.2 or newer</strong> and <strong>Edge or Chrome</strong> (a Mac can also use Safari).</li>
     <li>Install and sign in to at least one of <a href="https://claude.com/claude-code">Claude Code</a> or <a href="https://github.com/openai/codex">Codex</a>.</li>
-    <li>Download and run <a href="https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe"><strong>Beshy-Setup.exe</strong></a> (2 MB, no admin needed). It offers to install Blender if you do not have it. The installer is not code-signed yet, so Windows may ask you to confirm: choose <em>More info</em>, then <em>Run anyway</em>.</li>
-    <li>Start <strong>Beshy</strong> from the Start menu. Your models are kept in <code>Documents\Beshy</code>.</li>
+    <li><strong>Windows:</strong> download and run <a href="https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe"><strong>Beshy-Setup.exe</strong></a> (2 MB, no admin needed). It offers to install Blender if you do not have it. The installer is not code-signed yet, so Windows may ask you to confirm: choose <em>More info</em>, then <em>Run anyway</em>.</li>
+    <li><strong>Mac:</strong> open <a href="https://github.com/besh/beshy/releases/latest/download/Beshy.dmg"><strong>Beshy.dmg</strong></a> and drag Beshy into Applications, where Blender has to be too. The app is not notarized by Apple, so macOS blocks it the first time: open <em>System Settings &gt; Privacy &amp; Security</em>, scroll down and press <em>Open Anyway</em>.</li>
+    <li>Start <strong>Beshy</strong>. Your models are kept in <code>Documents\Beshy</code> on Windows and <code>~/Beshy</code> on a Mac.</li>
     <li>On first run Beshy finds Blender and your AI subscriptions. Pick a default and start.</li>
   </ol>
-  <p class="sub">Prefer the source? <code>git clone https://github.com/besh/beshy.git</code> and double-click <code>Beshy.vbs</code>.</p>
+  <p class="sub">Prefer the source? <code>git clone https://github.com/besh/beshy.git</code> and double-click <code>Beshy.vbs</code>, or run <code>sh start.sh</code> on a Mac.</p>
   <div class="note"><strong style="color:var(--text)">Know before you run it:</strong> the AI agents run with their permission prompts turned off so they can drive Blender unattended. They are told to work only inside the version folder they are editing, but nothing enforces that.</div>
 </section>
 

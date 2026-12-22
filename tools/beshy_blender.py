@@ -677,12 +677,16 @@ def cmd_turntable(a):
         o.parent = pivot
         o.matrix_world = mw
     sc.frame_start, sc.frame_end = 1, frames
+    try:        # an even speed: Blender 5 has no action.fcurves to change afterwards
+        bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
+    except Exception:
+        pass
     pivot.rotation_euler = (0, 0, 0)
     pivot.keyframe_insert("rotation_euler", frame=1)
     pivot.rotation_euler = (0, 0, math.radians(360))
     pivot.keyframe_insert("rotation_euler", frame=frames + 1)
     try:
-        for fc in pivot.animation_data.action.fcurves:
+        for fc in getattr(pivot.animation_data.action, "fcurves", ()):
             for k in fc.keyframe_points:
                 k.interpolation = "LINEAR"
     except Exception as e:
@@ -695,6 +699,8 @@ def cmd_turntable(a):
         sc.eevee.taa_render_samples = 12
     except Exception:
         pass
+    if hasattr(r.image_settings, "media_type"):     # Blender 5 lists video formats only after this
+        r.image_settings.media_type = "VIDEO"
     r.image_settings.file_format = "FFMPEG"
     r.ffmpeg.format = "MPEG4"
     r.ffmpeg.codec = "H264"

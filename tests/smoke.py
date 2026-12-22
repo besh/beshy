@@ -106,7 +106,7 @@ def main():
             app = blender.split("/Contents/")[0]
             s2 = call("/api/settings", {"blender": app})
             check("Blender.app is accepted as the Blender path", s2.get("blender", {}).get("ok"), s2.get("error"))
-        b = call("/api/browse", {"path": ""}) if "error" not in call("/api/browse", {"path": ""}) else call("/api/browse?path=")
+        b = call("/api/browse?path=")
         check("file browser first page", len(b.get("dirs", [])) > 1 and all(os.path.isdir(d["path"]) for d in b["dirs"] if d["name"] == "Home"), [d["name"] for d in b.get("dirs", [])])
 
         src = os.path.join(TMP, "thing.glb")

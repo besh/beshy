@@ -3,7 +3,7 @@
 **Website:** https://besh.github.io/beshy/
 
 Draw on a 3D model, say what is wrong, and let an AI agent revise it in Blender.
-Beshy runs on your PC, uses Blender under the hood, and uses the AI subscriptions
+Beshy runs on your computer, uses Blender under the hood, and uses the AI subscriptions
 you are already signed in to (Claude via Claude Code, OpenAI via Codex). No API keys.
 
 ![Sketch a model](docs/sketch.png)
@@ -15,17 +15,21 @@ you are already signed in to (Claude via Claude Code, OpenAI via Codex). No API 
 
 ## Install
 
-Download **[Beshy-Setup.exe](https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe)** and run it.
+**Windows.** Download **[Beshy-Setup.exe](https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe)** and run it.
 It installs for your user only (no admin needed), adds Start menu and desktop shortcuts, and offers to
 install Blender if it is missing. Your library is kept in `Documents\Beshy`, so updating or removing
 Beshy never touches your models. The installer is not code-signed, so Windows SmartScreen may ask you
 to confirm: choose **More info**, then **Run anyway**.
 
-To run from source instead, clone this repo and double-click `Beshy.vbs`
-(`install-shortcut.ps1` makes shortcuts; the library is then `workspace\` beside the code).
-`installer\build.ps1` rebuilds the installer with Inno Setup 6.
+**Mac.** Download **[Beshy.dmg](https://github.com/besh/beshy/releases/latest/download/Beshy.dmg)**, open it and drag Beshy into Applications. Blender has to be in
+Applications too. The app is not notarized by Apple, so the first time macOS refuses to open it: go to **System Settings >
+Privacy & Security**, scroll down and press **Open Anyway**. Your library is kept in `~/Beshy`.
 
-Needs: Windows, Blender 4.2+ (tested on 4.5), Edge or Chrome, and at least one of
+To run from source instead, clone this repo and double-click `Beshy.vbs` (Windows) or run `sh start.sh` (Mac). The library is
+then `workspace` beside the code. `install-shortcut.ps1` makes Windows shortcuts, `installer\build.ps1` rebuilds the Windows
+installer with Inno Setup 6, and `installer/build-mac.sh` builds the Mac app and disk image.
+
+Needs: Windows 10/11 or macOS 11+, Blender 4.2+, Edge or Chrome (a Mac can also use Safari), and at least one of
 Claude Code or Codex installed and signed in.
 
 ## How it works
@@ -96,24 +100,24 @@ Claude Code or Codex installed and signed in.
 
 ![Beshy on a phone: review, compare, mark up](docs/phone.png)
 
-Set it up the first time Beshy starts, or any time with the phone button (top right), to review, compare, approve and send notes from a phone. The PC does the work,
-so it has to be on. Nothing outside the PC can reach Beshy until you turn **Phone access** on.
+Set it up the first time Beshy starts, or any time with the phone button (top right), to review, compare, approve and send notes from a phone. The computer does the work,
+so it has to be on. Nothing outside the computer can reach Beshy until you turn **Phone access** on.
 
-1. **Tailscale** (recommended): install [Tailscale](https://tailscale.com/download) on the PC and the phone, sign in to
+1. **Tailscale** (recommended): install [Tailscale](https://tailscale.com/download) on the computer and the phone, sign in to
    both with the same account, then press **Connect**. The phone gets a private https address that works anywhere.
    **Home Wi-Fi** works without it, but only at home, unencrypted and without notifications.
 2. Press **Pair a phone** and scan the code with the phone's camera. On an iPhone, add the page to the Home Screen first
    and pair from there by typing the number; notifications only work that way.
 
 A phone is a separate, much smaller door: it can look at models, approve, send notes, and stop or retry jobs. It cannot browse
-the PC, change settings, import, export or delete. Still, notes start an AI agent that has full access to the PC, so
+the computer, change settings, import, export or delete. Still, notes start an AI agent that has full access to the computer, so
 pair only phones you trust, and remove a lost one from the same dialog. Tailscale carries the traffic; Beshy never turns on
 Funnel, which would make the address public. Notifications pass through Apple, Google or Microsoft as an empty
-"something happened"; the phone then asks your PC what it was.
+"something happened"; the phone then asks your computer what it was.
 
 ## Settings
 
-The gear (top right) shows what was detected on this PC. Choose the default subscription,
+The gear (top right) shows what was detected on this computer. Choose the default subscription,
 each subscription's default model and effort, and optional per-task overrides
 (revise, sketch, retopology, UV, texture, suggest notes). **Scan again** picks up a subscription
 you install or sign in to later.
@@ -122,8 +126,10 @@ you install or sign in to later.
 
     server/beshy_server.py   local web server + job runner (stdlib only, runs on Blender's Python)
     server/beshy_phone.py    the separate, restricted server that paired phones use (off by default)
+    server/beshy_os.py       everything that differs between Windows and macOS
     tools/beshy_blender.py   Blender worker: import, export, render, inspect
     web/                     the UI (three.js viewport); web/m is the phone app
+    tests/smoke.py           end-to-end check with a stand-in AI, for both systems
     workspace/               your library, settings and logs (not in git)
       assets/<asset>/versions/V01/model.blend, model.glb, thumb.png, BRIEF.md, SUMMARY.md ...
 
