@@ -1869,8 +1869,19 @@ async function boot() {
   if (pick) await selectAsset(pick.id);
   for (const j of S.state.jobs) watchJob(j);
   if (!S.state.settings.onboarded) settingsDialog(true);
-  setInterval(() => fetch('/api/ping').catch(() => {}), 20000);
-  fetch('/api/ping').catch(() => {});
+  // A window left open across an update would keep running the old page, with job cards nobody updates any more.
+  let version = '';
+  const ping = async () => {
+    let v;
+    try { v = (await (await fetch('/api/ping')).json()).version; } catch (e) { return; }
+    if (!version) version = v;
+    const busy = S.center !== 'review' || !$('#modal').hidden || drag || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if (v === version || busy) return;
+    if (S.asset && S.vid) await api(`/api/assets/${S.asset.id}/versions/${S.vid}/review`, { notes: S.notes, preserve: S.preserve, instruction: S.instruction });
+    location.reload();
+  };
+  setInterval(() => ping().catch(() => {}), 20000);
+  ping().catch(() => {});
   selfTest();
 }
 
