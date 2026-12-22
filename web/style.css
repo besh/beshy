@@ -299,5 +299,15 @@ input[type=range] { accent-color: var(--acc); width: 110px; }
 .pairbox { display: flex; gap: 18px; align-items: center; background: var(--panel2); border-radius: 12px; padding: 14px; margin-top: 12px; }
 .qr { width: 190px; flex: none; background: #fff; border-radius: 10px; overflow: hidden; line-height: 0; } .qr svg { width: 100%; height: auto; }
 .paircode { font-size: 30px; font-weight: 700; letter-spacing: 2px; margin: 8px 0; font-variant-numeric: tabular-nums; }
+.likepick input { width: 100%; }
+.likelist { display: none; max-height: 300px; overflow-y: auto; margin-top: 4px; background: #17181a; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+.likepick:focus-within .likelist { display: block; }
+.likelist button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.likelist button:hover, .likelist button.on { background: var(--panel2); }
+.likelist img { width: 40px; height: 40px; object-fit: cover; border-radius: 5px; flex: none; } .likelist b, .likelist small { display: block; } .likelist small { color: var(--dim); }
 .like { display: flex; align-items: center; gap: 10px; background: var(--panel2); border-radius: 8px; padding: 6px; margin-bottom: 6px; }
 .like img { width: 54px; height: 54px; object-fit: cover; border-radius: 6px; } .like b, .like small { display: block; } .like small { color: var(--dim); }
+/* Narrower windows: the top bar drops words before it drops the model's name or a button. */
+@media (max-width: 1760px) { #top .brand b { display: none; } #blenderChip { font-size: 0; gap: 0; padding: 6px; } }
+@media (max-width: 1480px) { #stageSeg button:not(.on), #btnExport, #btnNewFrom { font-size: 0; gap: 0; } }
+@media (max-width: 1200px) { #aiChip, #btnOpenBlender { font-size: 0; gap: 0; } }

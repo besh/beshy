@@ -836,6 +836,7 @@ function aiPicker(task, takes) {
 }
 function renderChips() {
   const b = S.state.blender;
+  $('#blenderChip').title = b.ok ? 'Blender ' + b.version + ' connected' : 'Blender not found';
   $('#blenderChip').innerHTML = `<span class="dot ${b.ok ? '' : 'bad'}"></span>${b.ok ? 'Blender ' + esc(b.version.replace(/ LTS.*/, '')) + ' connected' : 'Blender not found'}`;
   const r = resolveTask('revise');
   $('#aiChip').innerHTML = `${ic('spark')}${r ? esc(r.p.name) + ' · ' + esc(r.label.replace(/^Claude /, '').replace(/ \(.*\)$/, '')) : 'Choose AI'}`;
@@ -1355,7 +1356,7 @@ function versionMenu(vid) {
     <div class="dbody">${v.summary && v.kind !== 'import' ? `<div class="summary" style="margin-bottom:12px">${esc(v.summary.replace(/\*\*|`/g, ''))}</div>` : ''}
     <div class="menu"><button class="btn" data-m="export">${ic('download')} Export this version...</button>
       ${v.rerun ? `<button class="btn" data-m="rerun" ${jobsFull() ? 'disabled' : ''}>${ic('spark')} Run this brief again as a new version</button>` : ''}
-      <button class="btn" data-m="like">${ic('plus')} New model in this style...</button>
+      <button class="btn" data-m="like">${ic('plus')} New from this version...</button>
       <button class="btn" data-m="open">${ic('cube')} Open in Blender</button>
       <button class="btn" data-m="refresh">${ic('undo')} Reload after editing in Blender</button>
       <button class="btn" data-m="reveal">${ic('folder')} Show files</button>
@@ -1367,7 +1368,7 @@ function versionMenu(vid) {
     closeModal();
     try {
       if (act === 'export') return exportDialog(vid);
-      if (act === 'like') { SK.like = []; addLike(a, vid); SK.name = ''; SK.prompt = ''; SK.folder = a.folder || ''; setCenter('sketch'); return $('[data-sk=name]').focus(); }
+      if (act === 'like') return newFrom(a, vid);
       if (act === 'rerun') { const j = await api(`/api/assets/${a.id}/versions/${vid}/rerun`, { ai: aiPayload(v.kind) }); toast('Running the same brief again. It lands as a new version.'); return watchJob(j.job); }
       if (act === 'open') { await api(`/api/assets/${a.id}/versions/${vid}/open`, {}); return toast(`Opening ${vid} in Blender. Save there and Beshy picks the change up when you come back.`); }
       if (act === 'reveal') return api(`/api/assets/${a.id}/versions/${vid}/reveal`, {});
@@ -1451,22 +1452,70 @@ function renderShots() {
 const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.getItem('beshy.style') || '',
   bevel: localStorage.getItem('beshy.bevel') || '45', detail: localStorage.getItem('beshy.detail') || '60', palette: JSON.parse(localStorage.getItem('beshy.palette') || '[]') };
 SK.like = [];       // models whose style the next build should match: [{ asset, version }]
-document.addEventListener('change', (e) => {
-  if (e.target.id !== 'skLike' || !e.target.value) return;
-  const a = S.assets.find((x) => x.id === e.target.value);
-  if (a) addLike(a, a.versions.some((v) => v.id === a.approved) ? a.approved : a.versions[a.versions.length - 1].id);
+// The style picker: a search box whose list is open while the box has focus (CSS), filtered as you type.
+let likeAt = 0;
+const likeVersion = (a) => a.versions.find((v) => v.id === a.approved) || a.versions[a.versions.length - 1];
+function pickLike(id) {
+  const a = S.assets.find((x) => x.id === id);
+  if (!a) return;
+  addLike(a, likeVersion(a).id);
+  SK.likeQ = ''; likeAt = 0;
+  document.activeElement.blur();
   renderRight();
+}
+$('#right').addEventListener('mousedown', (e) => { if (e.target.closest('[data-likepick]')) e.preventDefault(); });   // keeps the list open until the click lands
+$('#right').addEventListener('click', (e) => { const b = e.target.closest('[data-likepick]'); if (b) pickLike(b.dataset.likepick); });
+$('#right').addEventListener('input', (e) => {
+  if (e.target.id !== 'skLike') return;
+  SK.likeQ = e.target.value; likeAt = 0;
+  $('#skLikeList').innerHTML = likeRows(); $('#skLikeList').scrollTop = 0;
+});
+$('#right').addEventListener('keydown', (e) => {
+  if (e.target.id !== 'skLike') return;
+  const rows = $$('#skLikeList [data-likepick]');
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    likeAt = Math.max(0, Math.min(rows.length - 1, likeAt + (e.key === 'ArrowDown' ? 1 : -1)));
+    rows.forEach((r, i) => r.classList.toggle('on', i === likeAt));
+    if (rows[likeAt]) rows[likeAt].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') { e.preventDefault(); if (rows[likeAt]) pickLike(rows[likeAt].dataset.likepick); }
+  else if (e.key === 'Escape') { e.stopPropagation(); e.target.blur(); }
 });
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-likedel]'); if (b) { SK.like.splice(+b.dataset.likedel, 1); renderRight(); } });
 function addLike(a, version) { SK.like = SK.like.filter((x) => x.asset !== a.id).concat({ asset: a.id, version }).slice(-3); }
+function likeRows() {
+  const pid = curProject(), taken = SK.like.map((x) => x.asset), words = (SK.likeQ || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const pname = (a) => (S.projects.find((p) => p.id === a.project) || {}).name || '';
+  const hits = S.assets.filter((a) => a.versions.length && !taken.includes(a.id))
+    .map((a) => ({ a, where: [a.project !== pid ? pname(a) : '', a.folder].filter(Boolean).join(' / ') }))
+    .filter(({ a, where }) => { const t = `${a.name} ${where} ${pname(a)}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+  // This project's models first, then names that start with what was typed, then by name.
+  const rank = ({ a }) => (pid && a.project !== pid ? 2 : 0) + (words.length && !a.name.toLowerCase().startsWith(words[0]) ? 1 : 0);
+  hits.sort((x, y) => rank(x) - rank(y) || x.a.name.localeCompare(y.a.name));
+  return hits.map(({ a, where }, i) => {
+    const v = likeVersion(a);
+    return `<button type="button" tabindex="-1" data-likepick="${esc(a.id)}" class="${i === likeAt ? 'on' : ''}"><img loading="lazy" src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span class="grow"><b>${esc(a.name)}</b><small>${esc(where)}</small></span></button>`;
+  }).join('') || '<div class="dim" style="padding:10px">No model matches that.</div>';
+}
+// The project a new model lands in: the one being shown, else the one its style model belongs to.
+function newProject() {
+  const a = SK.like.map((x) => S.assets.find((y) => y.id === x.asset)).find((x) => x && S.projects.some((p) => p.id === x.project));
+  return curProject() || (a ? a.project : '');
+}
+// Opens the New page with this version as the style to match. Anything already typed there stays.
+function newFrom(a, vid) {
+  SK.like = []; addLike(a, vid);
+  if (a.folder) SK.folder = a.folder;
+  setCenter('sketch');
+  $('#right').scrollTop = 0;
+  $('[data-sk=name]').focus();
+}
 function likeField() {
-  const pid = curProject(), taken = SK.like.map((x) => x.asset), byFolder = {};
-  for (const a of S.assets) if (a.versions.length && !taken.includes(a.id) && (!pid || a.project === pid)) (byFolder[a.folder || ''] ||= []).push(a);
   const chips = SK.like.map((x, i) => {
     const a = S.assets.find((y) => y.id === x.asset), v = a && a.versions.find((y) => y.id === x.version);
     return v ? `<div class="like"><img src="${fileUrl(a.id, v.id, 'thumb.png', v.t)}" alt=""><span class="grow"><b>${esc(a.name)}</b><small>${v.id}</small></span><button class="iconbtn" data-likedel="${i}" title="Remove">${ic('x')}</button></div>` : '';
   }).join('');
-  return `<div class="field"><span>Match the style of (optional)</span>${chips}${SK.like.length < 3 ? `<select id="skLike"><option value="">${SK.like.length ? 'Add another model...' : 'Pick one of your models...'}</option>${Object.keys(byFolder).sort().map((f) => `<optgroup label="${esc(f || 'No folder')}">${byFolder[f].map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</optgroup>`).join('')}</select>` : ''}
+  return `<div class="field"><span>Match the style of (optional)</span>${chips}${SK.like.length < 3 ? `<div class="likepick"><input id="skLike" value="${esc(SK.likeQ || '')}" placeholder="${SK.like.length ? 'Search to add another model...' : 'Search your models...'}" spellcheck="false" autocomplete="off"><div id="skLikeList" class="likelist">${likeRows()}</div></div>` : ''}
     ${SK.like.length ? '<small class="dim" style="display:block;margin-top:6px">A new, different object that looks like part of the same set. Its proportions, edges, materials and level of detail come from here.</small>' : ''}</div>`;
 }
 const savePalette = () => localStorage.setItem('beshy.palette', JSON.stringify(SK.palette));
@@ -1527,10 +1576,13 @@ document.addEventListener('change', async (e) => {
 });
 function renderSketchPanel() {
   const folders = [...new Set(S.assets.map((a) => a.folder).filter(Boolean))];
-  const busy = jobsFull();
+  const busy = jobsFull(), pid = newProject();
+  // A finished job can redraw this form while someone is typing in it: put the cursor back afterwards.
+  const f = document.activeElement, fsel = !$('#right').contains(f) ? '' : f.id ? '#' + f.id : f.dataset.sk ? `[data-sk=${f.dataset.sk}]` : '';
+  const at = fsel && f.type !== 'range' ? f.selectionStart : null;
   $('#right').innerHTML = `<div class="panel" style="flex:none"><div class="rhead">${ic('spark')} New model</div></div>
     <div id="jobCard"></div>
-    <div class="card"><div class="dim" style="margin-bottom:10px">Start a model from a description, concept art, a sketch, or any mix of them. The AI builds a first version in Blender${curProject() ? ' in the project <b>' + esc((S.projects.find((p) => p.id === curProject()) || {}).name || '') + '</b>, following its art direction' : ''}. Then review it like any other model. The canvas on the left is optional.</div>
+    <div class="card"><div class="dim" style="margin-bottom:10px">Start a model from a description, concept art, a sketch, or any mix of them. The AI builds a first version in Blender${pid ? ' in the project <b>' + esc((S.projects.find((p) => p.id === pid) || {}).name || '') + '</b>, following its art direction' : ''}. Then review it like any other model. The canvas on the left is optional.</div>
       <label class="field"><span>Name</span><input data-sk="name" value="${esc(SK.name)}" placeholder="Rescue radio" spellcheck="false"></label>
       <label class="field"><span>Folder (optional)</span><input data-sk="folder" value="${esc(SK.folder)}" list="folders" placeholder="Gear" spellcheck="false"><datalist id="folders">${folders.map((f) => `<option value="${esc(f)}">`).join('')}</datalist></label>
       <label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
@@ -1547,14 +1599,19 @@ function renderSketchPanel() {
         <button class="btn small" id="palAdd" ${SK.palette.length >= 8 ? 'disabled' : ''}>${ic('plus')} Colour</button></div>`}
       <button class="btn primary big" id="btnBuild" ${busy ? 'disabled' : ''}>${ic('spark')} Build model</button>
       ${aiPicker('sketch', false)}</div>`;
+  const back = fsel && $('#right').querySelector(fsel);
+  if (back) { back.focus({ preventScroll: true }); if (typeof at === 'number') back.setSelectionRange(at, at); }
   renderJob();
 }
 async function sendSketch() {
   skStash();
   if (!SK.prompt.trim() && !Object.keys(skStore).length && !skRefs.length) return toast('Describe what to build, add concept art, or draw a sketch first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: curProject(), height: SK.height.trim(), prompt: SK.prompt, ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), refs: skRefs.map((r) => r.data), ai: aiPayload('sketch') });
-  skRefs.length = 0; SK.like = [];
+  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: newProject(), height: SK.height.trim(), prompt: SK.prompt, ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), refs: skRefs.map((r) => r.data), ai: aiPayload('sketch') });
+  // Sent: start the next one clean, so an old sketch or description never ends up in another model.
+  skRefs.length = 0; SK.like = []; SK.likeQ = ''; SK.name = SK.prompt = SK.height = '';
+  Object.keys(skStore).forEach((k) => delete skStore[k]);
+  skView = 'main'; sketchClear(); renderSketchSeg();
   toast('Building. This usually takes several minutes.');
   await refreshAssets();
   watchJob(j.job);
@@ -1799,6 +1856,8 @@ function buildChrome() {
     $('.search').style.display = S.leftTab === 'shots' ? 'none' : '';
     renderTree();
   };
+  $('#btnNewFrom').innerHTML = `${ic('plus')} New from this`;
+  $('#btnNewFrom').onclick = () => (S.asset && S.vid ? newFrom(S.asset, S.vid) : toast('Select a model first.', true));
   $('#btnExport').innerHTML = `${ic('download')} Export`;
   $('#btnExport').onclick = () => exportDialog().catch(fail);
   $('#btnFocus').innerHTML = ic('expand');
@@ -1814,7 +1873,7 @@ function buildChrome() {
   $('#btnGrid').innerHTML = ic('grid');
   $('#btnRender').innerHTML = ic('camera');
   $('#verIcon').innerHTML = ic('layers');
-  $('#stageSeg').innerHTML = Object.entries(STAGES).map(([id, s]) => `<button data-stage="${id}" class="${id === S.stage ? 'on' : ''}">${ic(s.icon)} ${s.label}</button>`).join('');
+  $('#stageSeg').innerHTML = Object.entries(STAGES).map(([id, s]) => `<button data-stage="${id}" title="${s.label}" class="${id === S.stage ? 'on' : ''}">${ic(s.icon)} ${s.label}</button>`).join('');
   $('#stageSeg').onclick = (e) => { const b = e.target.closest('[data-stage]'); if (b) setStage(b.dataset.stage); };
   $('#modeSeg').innerHTML = MODES.map(([id, i, l, tip], n) => `<button data-mode="${id}" class="${id === 'lit' ? 'on' : ''}" title="${tip} (${n + 1})">${i ? ic(i) + ' ' : ''}${l}</button>`).join('');
   $('#viewSeg').innerHTML = [['front', 'Front'], ['right', 'Side'], ['back', 'Back'], ['top', 'Top'], ['persp', 'Persp']]
