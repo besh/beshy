@@ -8,7 +8,8 @@ import base64, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, 
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import beshy_phone
+import beshy_os, beshy_phone
+from beshy_os import NOWIN, kill_tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
@@ -22,7 +23,6 @@ try:
     VERSION = open(os.path.join(ROOT, "VERSION")).read().strip()
 except Exception:
     VERSION = "dev"
-NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 MODEL_EXT = (".blend", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply")
 TASKS = {"revise": "Revise a model from review notes", "sketch": "Build a model from a sketch",
          "retopo": "Retopology", "uv": "UV unwrap", "texture": "Texture", "rig": "Rig and animate", "parts": "Split into named parts", "critique": "Suggest review notes"}
@@ -111,21 +111,11 @@ def save_settings(s):
 
 # ------------------------------------------------------------------ detection
 def find_blender(configured=""):
-    cands = []
-    if configured:
-        cands.append(configured)
-    w = shutil.which("blender")
-    if w:
-        cands.append(w)
-    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", "")):
-        if base:
-            cands += sorted(glob.glob(os.path.join(base, "Blender Foundation", "Blender*", "blender.exe")), reverse=True)
-    cands += sorted(glob.glob(os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                                           "Steam", "steamapps", "common", "Blender", "blender.exe")))
-    for c in cands:
+    for c in [beshy_os.as_blender(configured) if configured else ""] + beshy_os.blender_candidates():
         if c and os.path.isfile(c):
             return c
     return ""
+
 
 
 _blender_info = {}
@@ -167,7 +157,7 @@ CODEX_EFFORT_OK = ["minimal", "low", "medium", "high", "xhigh", "max"]
 
 
 def detect_claude():
-    exe = which_any(["claude", "claude.exe", "claude.cmd"], ["~/.local/bin/claude.exe", "%APPDATA%/npm/claude.cmd"])
+    exe = which_any(["claude", "claude.exe", "claude.cmd"], beshy_os.CLAUDE_AT)
     d = {"id": "claude", "name": "Claude", "via": "Claude Code", "installed": bool(exe), "path": exe, "version": "",
          "loggedIn": False, "account": "", "models": CLAUDE_MODELS, "efforts": CLAUDE_EFFORTS,
          "effortsByModel": {}, "defaultModel": "claude-fable-5-2", "defaultEffort": "high",
@@ -191,7 +181,7 @@ def detect_claude():
 
 def detect_codex():
     exe = which_any(["codex", "codex.exe", "codex.cmd"],
-                    ["%LOCALAPPDATA%/Programs/OpenAI/Codex/bin/codex.exe", "%APPDATA%/npm/codex.cmd"])
+                    beshy_os.CODEX_AT)
     d = {"id": "codex", "name": "OpenAI", "via": "Codex", "installed": bool(exe), "path": exe, "version": "",
          "loggedIn": False, "account": "", "models": [], "efforts": ["low", "medium", "high"],
          "effortsByModel": {}, "defaultModel": "", "defaultEffort": "high",
@@ -232,6 +222,7 @@ def detect_all(force=False):
     with LOCK:
         if not force and _detected["providers"] and time.time() - _detected["at"] < 600:
             return _detected["providers"]
+    beshy_os.add_shell_path()
     res = [None, None]
 
     def go(i, fn):
@@ -264,7 +255,7 @@ def resolve_task(task, override=None):
     if not p:
         raise RuntimeError("No AI subscription is selected. Open Settings and pick one.")
     if not p["installed"]:
-        raise RuntimeError(p["via"] + " is not installed on this PC.")
+        raise RuntimeError(p["via"] + " is not installed on this computer.")
     if not p["loggedIn"]:
         raise RuntimeError(p["via"] + " is not signed in. " + p["loginHint"])
     own = s["providers"].get(pid, {})
@@ -574,7 +565,7 @@ class Job:
         if not text:
             return
         if kind == "tool" and getattr(self, "dir", ""):
-            # Show paths relative to the version folder instead of the full path on this PC.
+            # Show paths relative to the version folder instead of the full path on this computer.
             nd = os.path.normpath(self.dir)
             for d in (nd.replace("\\", "\\\\"), nd, nd.replace("\\", "/")):
                 text = re.sub(re.escape(d) + r"[\\/]+", "", text, flags=re.I)
@@ -596,16 +587,6 @@ class Job:
                     "log": self.log[since:], "logLen": len(self.log)}
 
 
-def kill_tree(proc):
-    try:
-        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, creationflags=NOWIN)
-    except Exception:
-        try:
-            proc.kill()
-        except Exception:
-            pass
-
-
 def short(s, n=220):
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[:n] + " ..."
@@ -618,7 +599,8 @@ def pretty_cmd(job, c):
         if d:
             c = c.replace('"%s"' % d, ".").replace(d, ".")
     c = re.sub(r'"?[A-Za-z]:[^"]*?blender\.exe"?', "blender", c, flags=re.I)
-    c = re.sub(r'"?[A-Za-z]:[^" ]*?beshy_blender\.py"?', "beshy_blender.py", c, flags=re.I)
+    c = re.sub(r'"/[^"]*/MacOS/Blender"|/\S*/MacOS/Blender\b', "blender", c)
+    c = re.sub(r'"?[A-Za-z]:[^" ]*?beshy_blender\.py"?|"/[^"]*/beshy_blender\.py"|/\S*/beshy_blender\.py', "beshy_blender.py", c, flags=re.I)
     c = re.sub(r"^cd \.\s*(&&|;)\s*", "", c)
     c = re.sub(r"\s*2>&1\s*\|\s*(tail|head)[^|;&]*", "", c)
     m = re.match(r"cat > (\S+) <<", c)
@@ -717,7 +699,7 @@ def run_agent(job, cwd, provider, model, effort, resume=False):
     log("agent", job.id, " ".join(cmd[:1] + cmd[1:2]), model, effort)
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.PIPE if stdin_text else subprocess.DEVNULL,
-                            text=True, encoding="utf8", errors="replace", creationflags=NOWIN, env=clean_env())
+                            text=True, encoding="utf8", errors="replace", env=clean_env(), **beshy_os.AGENT_POPEN)
     job.proc = proc
     if stdin_text:
         try:
@@ -1402,7 +1384,7 @@ def job_thread(job, payload, resume=False):
         job.say("sys", "Version %s is ready." % job.vid)
     except Exception as e:
         if not job.cancel:
-            # When Beshy itself is being killed or Windows is shutting down, the agent often dies a moment before this
+            # When Beshy itself is being killed or the computer is shutting down, the agent often dies a moment before this
             # process does. Hold off, so that job.json is still there for recover_jobs instead of being cleaned up as a failure.
             time.sleep(6)
         job.error = str(e) if str(e) else repr(e)
@@ -1494,12 +1476,8 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=ut
 
 def browse(path):
     if not path:
-        import string
-        drives = [d + ":\\" for d in string.ascii_uppercase if os.path.exists(d + ":\\")]
-        home = os.path.expanduser("~")
-        return {"path": "", "parent": None,
-                "dirs": [{"name": d, "path": d} for d in drives] + [{"name": "Home", "path": home}], "files": []}
-    path = os.path.abspath(path)
+        return {"path": "", "parent": None, "dirs": beshy_os.browse_roots(), "files": []}
+    path = os.path.abspath(os.path.expanduser(path))
     dirs, files = [], []
     try:
         for e in os.scandir(path):
@@ -1803,6 +1781,8 @@ class H(BaseHTTPRequestHandler):
             for t, tv in (b.get("tasks") or {}).items():
                 if t in s["tasks"]:
                     s["tasks"][t] = {"provider": tv.get("provider", ""), "model": tv.get("model", ""), "effort": tv.get("effort", "")}
+            if s.get("blender"):
+                s["blender"] = beshy_os.as_blender(s["blender"])
             if s.get("blender") and not os.path.isfile(s["blender"]):
                 raise RuntimeError("That Blender path does not exist.")
             save_settings(s)
@@ -1914,7 +1894,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/provider/login":
             pr = provider_by_id(b.get("id"))
             if not pr or not pr["installed"]:
-                raise RuntimeError("That app is not installed on this PC.")
+                raise RuntimeError("That app is not installed on this computer.")
             args = ["auth", "login"] if pr["id"] == "claude" else ["login"]
             subprocess.Popen(["cmd", "/c", "start", "Beshy sign-in", "cmd", "/k", pr["path"]] + args, env=clean_env())
             return {"ok": True}
@@ -2063,8 +2043,7 @@ class H(BaseHTTPRequestHandler):
                 write_json(os.path.join(vd, "review.json"), b)
                 return {"ok": True}
             if act == "open":
-                subprocess.Popen([blender_path(), os.path.join(vd, "model.blend")], env=clean_env(),
-                                 creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+                subprocess.Popen([blender_path(), os.path.join(vd, "model.blend")], env=clean_env(), **beshy_os.DETACHED)
                 return {"ok": True}
             if act == "check":
                 blend, out = os.path.join(vd, "model.blend"), os.path.join(vd, "check.json")
@@ -2145,7 +2124,7 @@ class H(BaseHTTPRequestHandler):
                 save_settings(s)
                 return {"path": out}
             if act == "reveal":
-                subprocess.Popen(["explorer", "/select,", os.path.join(vd, "model.blend")])
+                beshy_os.reveal(os.path.join(vd, "model.blend"))
                 return {"ok": True}
             if act == "render":
                 rdir = os.path.join(vd, "renders")
@@ -2163,25 +2142,6 @@ class H(BaseHTTPRequestHandler):
                 shutil.rmtree(vd, ignore_errors=True)
                 return {"asset": load_asset(aid)}
         raise RuntimeError("unknown endpoint")
-
-
-def find_browser():
-    for c in (r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe", r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
-              r"%ProgramFiles%\Google\Chrome\Application\chrome.exe", r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"):
-        p = os.path.expandvars(c)
-        if os.path.isfile(p):
-            return p
-    return ""
-
-
-def open_window():
-    url = "http://127.0.0.1:%d/" % PORT
-    b = find_browser()
-    if b:
-        subprocess.Popen([b, "--app=" + url, "--window-size=1680,1000"], creationflags=NOWIN)
-    else:
-        import webbrowser
-        webbrowser.open(url)
 
 
 def already_running():
@@ -2226,7 +2186,12 @@ def idle_watch(httpd):
             return
 
 
+def open_window():
+    beshy_os.open_window("http://127.0.0.1:%d/" % PORT)
+
+
 def main():
+    beshy_os.add_usual_paths()
     headless = "--no-window" in sys.argv
     running = already_running()
     if running and not (running != VERSION and take_over()):

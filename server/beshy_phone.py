@@ -6,9 +6,11 @@ stop or retry a job. Everything except pairing needs the token a phone gets when
 
 Reach: `tailscale serve` forwards https://<this pc>.<tailnet>.ts.net to it (private to the user's own tailnet, never Funnel).
 Home Wi-Fi is a separate switch, off by default, and is plain http."""
-import base64, ctypes, gzip, hashlib, hmac, json, os, re, secrets, socket, subprocess, threading, time, traceback
+import base64, gzip, hashlib, hmac, json, os, re, secrets, socket, subprocess, threading, time, traceback
 import http.client, ipaddress, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import beshy_os
 
 core = None                 # the beshy_server module, set by init()
 PORT = 0
@@ -39,7 +41,7 @@ def save():
 
 
 def pc_name():
-    return os.environ.get("COMPUTERNAME") or socket.gethostname() or "your PC"
+    return beshy_os.computer_name()
 
 
 def lan_ip():
@@ -55,7 +57,7 @@ def lan_ip():
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False         # on Windows "reuse" would let another program share the port
+    allow_reuse_address = not beshy_os.WIN      # on Windows "reuse" would let another program share the port
 
     def handle_error(self, request, client_address):
         pass                            # phones drop connections all the time
@@ -91,50 +93,27 @@ def keep_awake():
 
         def hold():
             try:
-                while CFG["enabled"] and CFG["awake"]:
-                    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)     # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
-                    time.sleep(20)
-                ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+                beshy_os.hold_awake(lambda: CFG["enabled"] and CFG["awake"])
             finally:
                 SERVER["awake"] = False
         threading.Thread(target=hold, daemon=True).start()
 
 
-RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-
-
 def startup(on=None):
-    """Reads, or sets, whether Beshy starts quietly when the user signs in to Windows."""
-    import winreg
-    cmd = 'wscript.exe "%s" --background' % os.path.join(core.ROOT, "Beshy.vbs")
-    try:
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            if on is True:
-                winreg.SetValueEx(k, "Beshy", 0, winreg.REG_SZ, cmd)
-            elif on is False:
-                try:
-                    winreg.DeleteValue(k, "Beshy")
-                except OSError:
-                    pass
-            try:
-                return winreg.QueryValueEx(k, "Beshy")[0] == cmd
-            except OSError:
-                return False
-    except OSError:
-        return False
+    """Reads, or sets, whether Beshy starts quietly when the user signs in."""
+    return beshy_os.startup(core.ROOT, on)
 
 
 # ------------------------------------------------------------------ Tailscale
 def ts_exe():
-    p = os.path.expandvars(r"%ProgramFiles%\Tailscale\tailscale.exe")
-    return p if os.path.isfile(p) else ""
+    return beshy_os.tailscale()
 
 
 def ts_run(args, wait=12):
     """Runs the Tailscale CLI. `serve` waits for ever when the tailnet has not allowed HTTPS yet and prints a link, so
     the output is collected as it comes and the process is stopped after `wait` seconds."""
     p = subprocess.Popen([ts_exe()] + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                         text=True, encoding="utf8", errors="replace", creationflags=core.NOWIN)
+                         text=True, encoding="utf8", errors="replace", creationflags=beshy_os.NOWIN, env=beshy_os.tailscale_env())
     out = []
     t = threading.Thread(target=lambda: out.extend(iter(p.stdout.readline, "")), daemon=True)
     t.start()
@@ -190,7 +169,7 @@ def ts_connect(on):
         used = set((serve.get("TCP") or {}).keys())     # never replaces something the user already serves
         port = next((p for p in (443, 8443, 10000) if str(p) not in used), 0)
         if not port:
-            raise RuntimeError("Tailscale is already serving something on ports 443, 8443 and 10000 of this PC.")
+            raise RuntimeError("Tailscale is already serving something on ports 443, 8443 and 10000 of this computer.")
         code, out = ts_run(["serve", "--bg", "--https=%d" % port, "http://127.0.0.1:%d" % PORT])
         if code != 0:
             m = re.search(r"https://login\.tailscale\.com/\S+", out)
@@ -200,7 +179,7 @@ def ts_connect(on):
     return ts_status()
 
 
-# ------------------------------------------------------------------ what the PC's own window uses
+# ------------------------------------------------------------------ what the computer's own window uses
 def status(with_ts=True):
     now = time.time()
     ip = lan_ip()
@@ -239,10 +218,8 @@ def desktop_post(p, b):
             s["tailscale"]["enable"] = r["enable"]
         return s
     if p == "/api/phone/tailscale/open":
-        gui = os.path.join(os.path.dirname(ts_exe()), "tailscale-ipn.exe") if ts_exe() else ""
-        if not os.path.isfile(gui):
-            raise RuntimeError("Tailscale is not installed on this PC.")
-        subprocess.Popen([gui], close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        if not beshy_os.tailscale_open():
+            raise RuntimeError("Tailscale is not installed on this computer.")
         return status()
     if p == "/api/phone/pair":
         if not CFG["enabled"]:
@@ -286,7 +263,7 @@ def offer(secret="", code=""):
 def pair(b):
     with LOCK:
         if not offer(str(b.get("secret") or ""), re.sub(r"[^0-9]", "", str(b.get("code") or ""))):
-            raise PermissionError("That number is not right, or it has expired. Get a new one on your PC.")
+            raise PermissionError("That number is not right, or it has expired. Get a new one on your computer.")
         token = secrets.token_urlsafe(32)
         name = re.sub(r"[^\w .'\-]", "", str(b.get("name") or ""))[:40].strip() or "Phone"
         d = {"id": secrets.token_hex(6), "name": name, "hash": digest(token), "created": time.time(), "seen": time.time()}
@@ -332,7 +309,7 @@ def glb_size(aid, vid):
 
 
 def plain(summary):
-    """Import messages name a file on this PC, which means nothing on a phone."""
+    """Import messages name a file on this computer, which means nothing on a phone."""
     s = summary or ""
     return "" if re.match(r"Imported from |The source file changed on disk", s) else s
 
@@ -403,7 +380,7 @@ def clean_revision(aid, b):
     if ai:
         p = next((x for x in ai_options()["providers"] if x["id"] == ai.get("provider")), None)
         if not p or ai.get("model") not in [m["id"] for m in p["models"]]:
-            raise RuntimeError("That model is not available on your PC any more. Pick another.")
+            raise RuntimeError("That model is not available on your computer any more. Pick another.")
         ai = {"provider": p["id"], "model": ai["model"], "effort": str(ai.get("effort") or "")[:20]}
     return {"base": base, "kind": "revise", "recipe": {"pass": "notes"}, "shots": shots, "notes": notes, "instruction": instruction,
             "preserve": [], "ai": ai, "from": "phone"}
@@ -411,7 +388,7 @@ def clean_revision(aid, b):
 
 # ------------------------------------------------------------------ notifications
 # Web Push without a body: the push service only learns that something happened. The phone's service worker then collects
-# the text from this PC over the user's own connection. That needs one signature (VAPID, ES256) and no encryption.
+# the text from this computer over the user's own connection. That needs one signature (VAPID, ES256) and no encryption.
 _P = 2 ** 256 - 2 ** 224 + 2 ** 192 + 2 ** 96 - 1
 _N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551
 _G = (0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5)
@@ -480,7 +457,7 @@ def push(endpoint):
     claim = b64(json.dumps({"aud": "https://" + u.hostname, "exp": int(time.time()) + 12 * 3600, "sub": "mailto:beshy@example.com"}).encode())
     jwt = head + "." + claim
     jwt += "." + b64(es256(int(v["d"], 16), jwt.encode()))
-    c = http.client.HTTPSConnection(u.hostname, 443, timeout=20)
+    c = http.client.HTTPSConnection(u.hostname, 443, timeout=20, context=beshy_os.tls_context())
     try:
         c.request("POST", u.path + ("?" + u.query if u.query else ""), b"",
                   {"Authorization": "vapid t=%s, k=%s" % (jwt, v["pub"]), "TTL": "86400", "Urgency": "high"})
@@ -569,7 +546,7 @@ class P(BaseHTTPRequestHandler):
         self.reply(200, body, "application/manifest+json" if ext == ".webmanifest" else core.MIME.get(ext, "application/octet-stream"), head)
 
     def near(self):
-        """Only this PC (which is where Tailscale's proxy connects from) and private home addresses."""
+        """Only this computer (which is where Tailscale's proxy connects from) and private home addresses."""
         ip = ipaddress.ip_address(self.client_address[0])
         return ip.is_loopback or (CFG["wifi"] and ip.is_private)
 
@@ -647,7 +624,7 @@ class P(BaseHTTPRequestHandler):
         if p == "/api/pair/check":
             with LOCK:
                 if not offer(secret=str(b.get("secret") or "-")):
-                    raise PermissionError("This code has expired. Show a new one on your PC and scan it.")
+                    raise PermissionError("This code has expired. Show a new one on your computer and scan it.")
                 return self.json({"code": PAIR["code"], "pc": pc_name()})
         if p == "/api/pair":
             dev, token = pair(b)

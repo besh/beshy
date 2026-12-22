@@ -1,6 +1,8 @@
 // Beshy UI
 import { View, toBlender } from './view.js';
 
+const MAC = /Mac/.test(navigator.platform);
+
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -443,7 +445,7 @@ function copyPickupPrompt() {
     + `GET ${base}/api/ready${pid ? '?project=' + pid : ''} lists what is waiting: asset id, approved version, the original source file and the path of the approved model.blend. `
     + `For each one, export it with the "export" call in that list (or copy its model.blend), bring it into the project where its source came from, check it in the game, `
     + `then POST the "markDelivered" call with {"version", "by", "path"} so Beshy shows it as picked up. `
-    + `If Beshy is closed, read ${ws}\\ready.json instead. Details are in ${S.state.agentsDoc || 'AGENTS.md'}.`;
+    + `If Beshy is closed, read ${ws}${MAC ? '/' : '\\'}ready.json instead. Details are in ${S.state.agentsDoc || 'AGENTS.md'}.`;
   navigator.clipboard.writeText(text).then(() => toast('Pickup prompt copied. Paste it to your agent.'), () => prompt('Copy this prompt:', text));
 }
 async function setAssetFlag(a, body) {
@@ -1137,9 +1139,9 @@ function renderAnim() {
 $('#animBar').addEventListener('change', (e) => { if (e.target.id === 'animSel') { view.playClip(+e.target.value); drawOverlay(); } });
 function helpDialog() {
   const K = [['1 - 6', 'Lit, Clay, Wire, Unlit, Matcap, Normals'], ['V', 'Orbit (no drawing)'], ['P / C / A / B', 'Pen, circle, arrow, box'], ['T', 'Text note'], ['F', 'Paint faces'], ['N', 'Pin a point on the surface'], ['E', 'Eraser'],
-    ['Ctrl+Z / Ctrl+Y', 'Undo / redo notes'], ['Ctrl+Enter', 'Send to the AI'], ['Home', 'Frame the model'], ['G', 'Grid on / off'], ['R', 'Turntable on / off'], ['Esc', 'Back to orbit, or close a dialog'],
+    ['Ctrl+Z / Ctrl+Y', 'Undo / redo notes'], ['Ctrl+Enter', 'Send to the AI'], [MAC ? 'Home (fn + left arrow)' : 'Home', 'Frame the model'], ['G', 'Grid on / off'], ['R', 'Turntable on / off'], ['Esc', 'Back to orbit, or close a dialog'],
     ['Left drag', 'Orbit'], ['Right drag', 'Pan'], ['Wheel', 'Zoom'], ['Right-click a version', 'Export, run again, delete and more'], ['Drop a file', 'Model: import it. Image: add as reference'], ['Ctrl+V', 'Paste an image as reference']];
-  const m = modal(`<div class="dhead" data-narrow>Shortcuts</div><div class="dbody"><div class="keys">${K.map(([k, d]) => `<kbd>${esc(k)}</kbd><span>${esc(d)}</span>`).join('')}</div></div>
+  const m = modal(`<div class="dhead" data-narrow>Shortcuts</div><div class="dbody"><div class="keys">${K.map(([k, d]) => `<kbd>${esc(MAC ? k.replace('Ctrl+Y', 'Shift+Ctrl+Z').replace(/Ctrl\+/g, '\u2318') : k)}</kbd><span>${esc(d)}</span>`).join('')}</div></div>
     <div class="dfoot"><div class="grow"></div><button class="btn" id="hClose">Close</button></div>`);
   $('#hClose', m).onclick = closeModal;
 }
@@ -1649,20 +1651,20 @@ async function phoneDialog(onboarding = false) {
     if (!u[via]) via = u.ts ? 'ts' : u.wifi ? 'wifi' : '';
     const sw = (id, on, title, sub) => `<label class="prow"><span class="grow"><b>${title}</b><small>${sub}</small></span><span class="toggle"><input type="checkbox" id="${id}" ${on ? 'checked' : ''} ${busy ? 'disabled' : ''}><span></span></span></label>`;
     const tsBox = {
-      missing: ['Not installed on this PC', 'Install it here and on your phone, and sign in to both with the same account. It is free for personal use.', '<button class="btn small" id="tsGet">Get Tailscale</button><button class="btn small" id="tsAgain">Check again</button>'],
+      missing: ['Not installed on this computer', 'Install it here and on your phone, and sign in to both with the same account. It is free for personal use.', '<button class="btn small" id="tsGet">Get Tailscale</button><button class="btn small" id="tsAgain">Check again</button>'],
       signedout: ['Not connected', 'Open Tailscale and sign in. This page notices by itself.', '<button class="btn small primary" id="tsOpen">Open Tailscale</button><button class="btn small" id="tsAgain">Check again</button>'],
-      off: ['Ready to connect', enable ? 'Your Tailscale account needs HTTPS allowed once. Open the page, allow it, then press Connect again.' : 'Gives this PC a private address that only your own Tailscale devices can open.', `${enable ? '<button class="btn small primary" id="tsAllow">Open the page</button>' : ''}<button class="btn small ${enable ? '' : 'primary'}" id="tsOn">${busy === 'ts' ? 'Connecting...' : 'Connect'}</button>`],
+      off: ['Ready to connect', enable ? 'Your Tailscale account needs HTTPS allowed once. Open the page, allow it, then press Connect again.' : 'Gives this computer a private address that only your own Tailscale devices can open.', `${enable ? '<button class="btn small primary" id="tsAllow">Open the page</button>' : ''}<button class="btn small ${enable ? '' : 'primary'}" id="tsOn">${busy === 'ts' ? 'Connecting...' : 'Connect'}</button>`],
       on: ['Connected', `<span style="user-select:text">${esc(u.ts)}</span>`, '<button class="btn small" id="tsOff">Disconnect</button>'],
     }[ts.state || 'missing'];
-    let h = `<div class="dhead" data-narrow>${ic('phone')} ${onboarding ? 'Use Beshy from your phone?' : 'Beshy on your phone'}</div><div class="dsub">${onboarding ? 'Optional. You can set this up later with the phone button at the top. ' : ''}Review, compare, approve and send notes from your phone. The PC does the work, so it has to be on.</div><div class="dbody">
-      ${sw('phOn', d.enabled, 'Phone access', d.enabled ? 'On. Beshy keeps running when you close its window.' : 'Off. Nothing outside this PC can reach Beshy.')}`;
+    let h = `<div class="dhead" data-narrow>${ic('phone')} ${onboarding ? 'Use Beshy from your phone?' : 'Beshy on your phone'}</div><div class="dsub">${onboarding ? 'Optional. You can set this up later with the phone button at the top. ' : ''}Review, compare, approve and send notes from your phone. The computer does the work, so it has to be on.</div><div class="dbody">
+      ${sw('phOn', d.enabled, 'Phone access', d.enabled ? 'On. Beshy keeps running when you close its window.' : 'Off. Nothing outside this computer can reach Beshy.')}`;
     if (d.error) h += `<div class="bad" style="margin:6px 0">${esc(d.error)}</div>`;
     if (note) h += `<div class="bad" style="margin:6px 0">${esc(note)}</div>`;
     if (d.enabled) {
       h += `<div class="prow"><span class="grow"><b>Tailscale</b><small>${tsBox[0]}. ${tsBox[1]}</small></span>${tsBox[2]}</div>
         ${sw('phWifi', d.wifi, 'Home Wi-Fi', d.wifi ? `<span style="user-select:text">${esc(d.wifiUrl)}</span>. No notifications, and not encrypted, so use it only on a network you trust.` : 'Works at home without Tailscale. No notifications, and not encrypted.')}
-        ${sw('phAwake', d.awake, 'Keep this PC awake', 'Stops it going to sleep while phone access is on.')}
-        ${sw('phStart', d.startup, 'Start with Windows', 'Runs quietly when you sign in, without opening a window.')}
+        ${sw('phAwake', d.awake, 'Keep this computer awake', 'Stops it going to sleep while phone access is on.')}
+        ${sw('phStart', d.startup, 'Start when I sign in', 'Runs quietly, without opening a window.')}
         <div class="sect">Phones</div>`;
       h += d.devices.map((x) => `<div class="prow"><span class="grow"><b>${esc(x.name)}</b><small>Last used ${ago(x.seen)}${x.push ? ', notifications on' : ''}</small></span><button class="btn small" data-rm="${x.id}">Remove</button></div>`).join('');
       if (d.pair && via) {
@@ -1681,7 +1683,7 @@ async function phoneDialog(onboarding = false) {
     on('#phWifi', (e) => set('set', '/api/phone/set', { wifi: e.target.checked }));
     on('#phAwake', (e) => set('set', '/api/phone/set', { awake: e.target.checked }));
     on('#phStart', (e) => set('set', '/api/phone/set', { startup: e.target.checked }));
-    on('#tsGet', () => window.open('https://tailscale.com/download/windows', '_blank'));
+    on('#tsGet', () => window.open('https://tailscale.com/download/' + (MAC ? 'mac' : 'windows'), '_blank'));
     on('#tsAllow', () => window.open(enable, '_blank'));
     on('#tsAgain', async () => { try { d = await api('/api/phone'); } catch (e) { note = e.message; } draw(); });
     on('#tsOpen', () => set('open', '/api/phone/tailscale/open', {}));
@@ -1720,16 +1722,16 @@ function settingsDialog(onboarding) {
     const modelList = (p, val) => { const l = p.models.slice(); if (val && !l.find((m) => m.id === val)) l.push({ id: val, label: val }); l.push({ id: '__custom', label: 'Other model id...' }); return l; };
     const effList = (p, model) => (p.effortsByModel[model] || p.efforts).map((e) => ({ id: e, label: e }));
     let h = `<div class="dhead">${onboarding ? '<span class="logo"></span> Welcome to Beshy' : ic('gear') + ' Settings'}</div>
-      <div class="dsub">${onboarding ? 'Beshy looked for Blender and for AI subscriptions on this PC. Pick the one to use by default. You can change everything here later.' : 'Blender, AI subscriptions, and which model handles each task.'}</div>
+      <div class="dsub">${onboarding ? 'Beshy looked for Blender and for AI subscriptions on this computer. Pick the one to use by default. You can change everything here later.' : 'Blender, AI subscriptions, and which model handles each task.'}</div>
       <div class="dbody">
-      <div class="sect">Blender <small>${b.ok ? `<span class="ok">Found</span> · ${esc(b.version)}` : '<span class="bad">Not found. Install Blender or paste the path to blender.exe.</span>'}</small></div>
-      <div class="field"><input id="sBlender" value="${esc(d.blender || b.path || '')}" placeholder="C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe" spellcheck="false"></div>
+      <div class="sect">Blender <small>${b.ok ? `<span class="ok">Found</span> · ${esc(b.version)}` : `<span class="bad">Not found. Install Blender or paste the path to ${MAC ? 'Blender.app' : 'blender.exe'}.</span>`}</small></div>
+      <div class="field"><input id="sBlender" value="${esc(d.blender || b.path || '')}" placeholder="${MAC ? '/Applications/Blender.app' : 'C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe'}" spellcheck="false"></div>
       <div class="sect">AI subscriptions <small>Beshy uses the apps you are already signed in to. No API keys.</small><div class="grow"></div>
         <button class="btn small" id="sScan" ${scanning ? 'disabled' : ''}>${scanning ? 'Scanning...' : 'Scan again'}</button></div>`;
     for (const p of st.providers) {
       const ok = ready(p), own = d.providers[p.id] || {};
       const model = own.model || p.defaultModel;
-      const status = ok ? `<span class="ok">Ready</span> · ${esc(p.account || 'signed in')} · ${esc(p.version)}` : p.installed ? `<span class="bad">Installed, but not signed in</span> · ${esc(p.version)}` : `<span class="bad">Not found on this PC</span>`;
+      const status = ok ? `<span class="ok">Ready</span> · ${esc(p.account || 'signed in')} · ${esc(p.version)}` : p.installed ? `<span class="bad">Installed, but not signed in</span> · ${esc(p.version)}` : `<span class="bad">Not found on this computer</span>`;
       h += `<div class="prov ${d.defaultProvider === p.id ? 'def' : ''} ${ok ? '' : 'off'}">
         <input type="radio" name="defp" value="${p.id}" ${d.defaultProvider === p.id ? 'checked' : ''} ${ok ? '' : 'disabled'} title="Use as default">
         <div><div class="pn">${esc(p.name)} <small class="dim" style="font-weight:400">via ${esc(p.via)}</small>${d.defaultProvider === p.id ? ' <small style="color:var(--acc2);font-weight:400">· default</small>' : ''}</div><div class="ps">${status}</div></div>
@@ -1791,7 +1793,7 @@ async function importDialog() {
     const kb = (n) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' KB');
     const m = modal(`<div class="dhead" data-narrow>${ic('up')} Import a model</div><div class="dsub">.blend, .glb, .gltf, .fbx, .obj, .stl or .ply. Beshy works on its own copy; your file is never modified.</div>
       <div class="dbody"><div class="row" style="margin-bottom:8px"><button class="btn small" id="bUp" ${cur.parent === null ? 'disabled' : ''}>${ic('up')}</button>
-        <input class="in" id="bPath" value="${esc(cur.path)}" placeholder="This PC" spellcheck="false"></div>
+        <input class="in" id="bPath" value="${esc(cur.path)}" placeholder="This computer" spellcheck="false"></div>
       <div class="browser">${cur.dirs.map((d) => `<div class="brow" data-dir="${esc(d.path)}">${ic('folder')}${esc(d.name)}</div>`).join('')}
         ${cur.files.map((f) => `<div class="brow ${sel && sel.path === f.path ? 'sel' : ''}" data-file="${esc(f.path)}">${ic('file')}${esc(f.name)}<span class="sz">${kb(f.size)}</span></div>`).join('')}
         ${!cur.dirs.length && !cur.files.length ? '<div class="empty">No folders or model files here.</div>' : ''}</div>
@@ -1881,7 +1883,7 @@ function buildChrome() {
   $('#btnSpin').innerHTML = ic('spin');
   $('#btnSpin').onclick = (e) => { view.setSpin(!view.spinning); e.currentTarget.classList.toggle('on', view.spinning); };
   $('#tools').innerHTML = TOOLS.map(([id, i, tip]) => `<button data-tool="${id}" title="${esc(tip)}" class="${id === 'orbit' ? 'on' : ''}">${ic(i)}</button>`).join('')
-    + `<div class="tsep"></div><button id="btnUndo" title="Undo (Ctrl+Z). Redo is Ctrl+Y.">${ic('undo')}</button><button id="btnClearMarks" title="Delete all notes on this version">${ic('trash')}</button>`;
+    + `<div class="tsep"></div><button id="btnUndo" title="${MAC ? 'Undo (\u2318Z). Redo is Shift+\u2318Z.' : 'Undo (Ctrl+Z). Redo is Ctrl+Y.'}">${ic('undo')}</button><button id="btnClearMarks" title="Delete all notes on this version">${ic('trash')}</button>`;
 }
 const MODES = [['lit', 'sun', 'Lit', 'Materials and lighting'], ['clay', 'circle', 'Clay', 'One grey material: judge the forms'], ['wire', 'wire', 'Wire', 'Wireframe'],
   ['unlit', 'box', 'Unlit', 'Flat colours, no lighting'], ['matcap', '', 'Matcap', 'Glossy studio sphere: shows dents and surface flow'], ['normals', '', 'Normals', 'Surface direction as colour: flipped or broken shading shows up']];
@@ -1927,7 +1929,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return undo(e.key.toLowerCase() === 'y' || e.shiftKey);
   }
-  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || e.ctrlKey || e.altKey || !$('#modal').hidden || S.center !== 'review') return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || e.ctrlKey || e.metaKey || e.altKey || !$('#modal').hidden || S.center !== 'review') return;
   const k = e.key.toLowerCase();
   if (e.key === '?') return helpDialog();
   const map = { v: 'orbit', p: 'pen', c: 'circle', a: 'arrow', b: 'box', t: 'text', f: 'faces', e: 'eraser', n: 'pin' };

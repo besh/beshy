@@ -1,0 +1,55 @@
+# Builds Beshy.dmg on a real Mac, installs it, tests it, and adds it to the release when a version is tagged.
+name: mac
+on:
+  push:
+    tags: ['v*']
+    branches: ['mac-*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the app and disk image
+        run: sh installer/build-mac.sh
+      - name: Install Blender
+        run: |
+          brew install --cask blender
+          ls -d /Applications/Blender*.app /Applications/Blender.app/Contents/Resources/*/python/bin/*
+      - name: Install Beshy from the disk image
+        run: |
+          hdiutil attach -quiet dist/Beshy.dmg
+          cp -R /Volumes/Beshy/Beshy.app /Applications/
+          hdiutil detach -quiet /Volumes/Beshy
+          codesign -dv /Applications/Beshy.app
+          lipo -archs /Applications/Beshy.app/Contents/MacOS/Beshy
+      - name: Test everything behind the window
+        env: { SMOKE_STARTUP: '1' }
+        run: |
+          PY=$(ls /Applications/Blender.app/Contents/Resources/*/python/bin/python3.* | grep -v config | head -1)
+          "$PY" -B tests/smoke.py /Applications/Beshy.app/Contents/Resources/beshy pics
+      - name: Test the app itself
+        if: always()
+        run: |
+          sudo safaridriver --enable
+          PY=$(ls /Applications/Blender.app/Contents/Resources/*/python/bin/python3.* | grep -v config | head -1)
+          "$PY" -B tests/mac_app.py pics
+      - name: Logs
+        if: failure()
+        run: cat ~/Beshy/start.log ~/Beshy/server.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beshy-mac
+          path: |
+            dist/Beshy.dmg
+            pics
+      - name: Add to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for i in $(seq 20); do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 15; done
+          gh release upload "$GITHUB_REF_NAME" dist/Beshy.dmg --clobber

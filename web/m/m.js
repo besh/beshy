@@ -10,7 +10,7 @@ const I = {
 };
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`;
 const COLOR = { working: '#f5a02a', handed: '#b48cff', review: '#4fb3ff', notes: '#ff8a7a', approved: '#4cc38a', delivered: '#7d8089' };
-const LABEL = { review: 'To review', working: 'AI working', approved: 'Approved', delivered: 'Picked up', notes: 'Notes on PC', handed: 'Handed off' };
+const LABEL = { review: 'To review', working: 'AI working', approved: 'Approved', delivered: 'Picked up', notes: 'Notes on computer', handed: 'Handed off' };
 const RED = '#ff4d42', LIVE = ['queued', 'preparing', 'agent', 'exporting'];
 
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('beshy.' + k)) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('beshy.' + k, JSON.stringify(v)); } catch (e) { /* storage is full or off */ } } };
@@ -22,11 +22,11 @@ async function api(path, body) {
   try {
     r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'X-Beshy': '1', 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(body && body.shots ? 120000 : 15000) });
-  } catch (e) { throw new Offline('Can\'t reach your PC.'); }
-  if ([502, 503, 504].includes(r.status)) throw new Offline('Can\'t reach Beshy on your PC.');
+  } catch (e) { throw new Offline('Can\'t reach your computer.'); }
+  if ([502, 503, 504].includes(r.status)) throw new Offline('Can\'t reach Beshy on your computer.');
   const j = await r.json().catch(() => ({}));
   if (j.unpaired) { S.me = { paired: false }; closeViewer(); render(); }
-  if (!r.ok) throw new Error(j.error || 'Something went wrong on the PC.');
+  if (!r.ok) throw new Error(j.error || 'Something went wrong on the computer.');
   return j;
 }
 function toast(msg, bad) { const d = document.createElement('div'); d.textContent = msg; if (bad) d.className = 'bad'; $('#toast').append(d); setTimeout(() => d.remove(), bad ? 6500 : 3500); }
@@ -47,7 +47,7 @@ function render() {
   const el = $('#app'), r = route();
   if (S.me && !S.me.paired) return renderPair();
   if (!S.feed) {
-    el.innerHTML = S.offline ? offline() : `<div class="empty" style="margin:auto"><img src="/m/icon-192.png" width="72" height="72" alt=""><b>Connecting to your PC</b></div>`;
+    el.innerHTML = S.offline ? offline() : `<div class="empty" style="margin:auto"><img src="/m/icon-192.png" width="72" height="72" alt=""><b>Connecting to your computer</b></div>`;
     if (S.offline) $('#retry').onclick = () => start();
     return;
   }
@@ -73,7 +73,7 @@ function bindLists() {
   $$('[data-job]', $('#app')).forEach((b) => (b.onclick = () => jobDialog(b.dataset.job)));
   if ($('#moreCells')) $('#moreCells').onclick = () => { S.shown += 120; $('#list').innerHTML = libraryList(); bindLists(); };
 }
-const offline = () => `<div class="empty" style="margin:auto">${ic('off')}<b>Can't reach your PC</b>Check that the PC is awake with Beshy running, and that Tailscale is on, on this phone and on the PC.<br><br><button class="btn" id="retry" style="margin:auto">Try again</button></div>`;
+const offline = () => `<div class="empty" style="margin:auto">${ic('off')}<b>Can't reach your computer</b>Check that the computer is awake with Beshy running, and that Tailscale is on, on this phone and on the computer.<br><br><button class="btn" id="retry" style="margin:auto">Try again</button></div>`;
 const pcTag = () => `<button class="pc d" id="pcBtn"><i class="dot" style="background:${S.offline ? '#ff6a5f' : '#37c871'}"></i>${S.offline ? 'Reconnecting' : esc(S.feed.pc)}</button>`;
 
 function queuePage() {
@@ -183,17 +183,17 @@ async function renderPair() {
   const el = $('#app'), sec = secret();
   delete el.dataset.tab;
   const head = '<img src="/m/icon-192.png" width="62" height="62" alt="">';
-  const home = apple && !standalone() ? '<div class="tip"><b>Want it on your Home Screen, with notifications?</b><br>Do that first: tap Share, then Add to Home Screen. Open Beshy from there and type the number your PC shows. iPhone keeps the two apart, so a pairing made here does not carry over.</div>' : '';
+  const home = apple && !standalone() ? '<div class="tip"><b>Want it on your Home Screen, with notifications?</b><br>Do that first: tap Share, then Add to Home Screen. Open Beshy from there and type the number your computer shows. iPhone keeps the two apart, so a pairing made here does not carry over.</div>' : '';
   if (sec) {
     let info;
     try { info = await api('/api/pair/check', { secret: sec }); } catch (e) { if (secret() === sec) { history.replaceState(null, '', '#/'); toast(e.message, true); renderPair(); } return; }
-    el.innerHTML = `<main class="pairp">${head}<h1>Pair with ${esc(info.pc)}</h1><div class="d" style="font-size:15px">Check that your PC shows this same number.</div>
+    el.innerHTML = `<main class="pairp">${head}<h1>Pair with ${esc(info.pc)}</h1><div class="d" style="font-size:15px">Check that your computer shows this same number.</div>
       <div class="code">${info.code.slice(0, 3)} ${info.code.slice(3)}</div><button class="btn pri wide" id="doPair">Pair this phone</button>${home}</main>`;
     $('#doPair').onclick = () => doPair({ secret: sec });
     return;
   }
   if ($('#codeIn')) return;
-  el.innerHTML = `<main class="pairp">${head}<h1>Pair with your PC</h1><div class="d" style="font-size:15px">On your PC, open Beshy, press the phone button at the top and choose Pair a phone. Then type the number it shows.</div>
+  el.innerHTML = `<main class="pairp">${head}<h1>Pair with your computer</h1><div class="d" style="font-size:15px">On your computer, open Beshy, press the phone button at the top and choose Pair a phone. Then type the number it shows.</div>
     <input class="codein" id="codeIn" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" aria-label="Pairing number"><button class="btn pri wide" id="doPair">Pair this phone</button>${home}</main>`;
   const inp = $('#codeIn');
   inp.oninput = () => { const v = inp.value.replace(/\D/g, '').slice(0, 6); inp.value = v.length > 3 ? v.slice(0, 3) + ' ' + v.slice(3) : v; };
@@ -351,7 +351,7 @@ $('#vUndo').onclick = () => {
 };
 
 // ------------------------------------------------------------------ marks
-// Points are stored as offsets from the picture's centre in units of its height, like on the PC, so they survive a resize.
+// Points are stored as offsets from the picture's centre in units of its height, like on the computer, so they survive a resize.
 const toU = (x, y) => [(x - V.W / 2) / V.H, (y - V.H / 2) / V.H], fromU = (u, w, h) => [u[0] * h + w / 2, u[1] * h + h / 2];
 const sameCam = (a, b) => { const d3 = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), d = d3(a.pos, a.target) || 1; return d3(a.pos, b.pos) < d * 2e-3 && d3(a.target, b.target) < d * 2e-3; };
 const renumber = () => V.notes.forEach((n, i) => { n.n = i + 1; });
@@ -421,7 +421,7 @@ function markSheet(el) {
   const n = V.notes.length, ai = aiNow(), had = document.activeElement && document.activeElement.dataset.n;
   el.innerHTML = `${V.notes.map((x, i) => `<div class="note"><span class="num">${x.n}</span><textarea rows="1" data-n="${i}" placeholder="What should change here?" enterkeyhint="done">${esc(x.text)}</textarea><button class="ib" data-del="${i}" aria-label="Remove note ${x.n}">${ic('x')}</button></div>`).join('')}
     <div class="note"><textarea rows="1" id="mInstr" placeholder="${n ? 'Anything about the whole model? (optional)' : 'Circle a part above, or write about the whole model'}">${esc(V.instr)}</textarea></div>
-    <button class="ai" id="mAi">${ai ? esc(ai.label) : S.me.ai.providers.length ? 'Choose which AI does the work' : 'No AI subscription is ready on your PC'}${ic('down')}</button>
+    <button class="ai" id="mAi">${ai ? esc(ai.label) : S.me.ai.providers.length ? 'Choose which AI does the work' : 'No AI subscription is ready on your computer'}${ic('down')}</button>
     <button class="btn pri wide" id="mSend"></button>`;
   const btn = () => { const b = $('#mSend'); b.textContent = V.sending ? 'Sending' : n ? `Send ${n} note${n === 1 ? '' : 's'}` : 'Send'; b.disabled = V.sending || !ai || (!n && !V.instr.trim()); };
   $$('[data-n]', el).forEach((t) => { t.oninput = () => { V.notes[t.dataset.n].text = t.value; saveDraft(); }; t.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } }; });
@@ -444,7 +444,7 @@ function aiDialog() {
   }));
   $$('[data-e]', d).forEach((b) => (b.onclick = () => set({ provider: cur.provider, model: cur.model, effort: b.dataset.e })));
 }
-// One picture per angle that has notes, clean and marked, exactly like the PC sends them.
+// One picture per angle that has notes, clean and marked, exactly like the computer sends them.
 function shoot(marks) {
   V.view.render();
   const s = Math.min(1, 1600 / Math.max(gl.width, gl.height)), c = document.createElement('canvas');
@@ -474,7 +474,7 @@ async function send() {
       notes: V.notes.map((n) => ({ n: n.n, kind: n.kind, text: n.text, anchor: n.anchor, shot: groups.findIndex((g) => g.notes.includes(n)) + 1 })) });
     V.notes = []; V.instr = ''; saveDraft();
     await poll(true).catch(() => {});
-    toast(`Sent. Your PC is making ${r.version}.`);
+    toast(`Sent. Your computer is making ${r.version}.`);
     go('#/queue');
   } finally { V.sending = false; if (V.tab === 'mark') sheet(); }
 }

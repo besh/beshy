@@ -1,4 +1,4 @@
-// Beshy phone service worker: opens the app when the PC is unreachable, and shows notifications.
+// Beshy phone service worker: opens the app when the computer is unreachable, and shows notifications.
 const SHELL = 'beshy-shell-1';
 const FILES = ['/', '/m/m.css', '/m/m.js', '/view.js', '/vendor/three.module.js', '/vendor/GLTFLoader.js', '/vendor/OrbitControls.js',
   '/vendor/RoomEnvironment.js', '/vendor/BufferGeometryUtils.js', '/m/icon-192.png', '/manifest.webmanifest'];
@@ -8,7 +8,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== SHELL).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
-// App files come from the PC when it answers within 3 seconds, else from the copy kept here. Models and data are never kept.
+// App files come from the computer when it answers within 3 seconds, else from the copy kept here. Models and data are never kept.
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || !FILES.includes(u.pathname)) return;
@@ -22,15 +22,15 @@ self.addEventListener('fetch', (e) => {
   })());
 });
 
-// The push itself is empty. What happened is asked from the PC, so the push service never sees it.
+// The push itself is empty. What happened is asked from the computer, so the push service never sees it.
 self.addEventListener('push', (e) => {
   e.waitUntil((async () => {
     let events = [];
     try {
       const r = await fetch('/api/events', { signal: AbortSignal.timeout(8000) });
       if (r.ok) events = (await r.json()).events;
-    } catch (err) { /* the PC is out of reach: say what is known */ }
-    if (!events.length) events = [{ title: 'Beshy', body: 'Something finished on your PC.', url: '/#/queue', tag: 'beshy' }];
+    } catch (err) { /* the computer is out of reach: say what is known */ }
+    if (!events.length) events = [{ title: 'Beshy', body: 'Something finished on your computer.', url: '/#/queue', tag: 'beshy' }];
     for (const n of events) await self.registration.showNotification(n.title, { body: n.body, tag: n.tag, icon: '/m/icon-192.png', badge: '/m/badge.png', data: n.url });
   })());
 });
