@@ -1094,6 +1094,26 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
         f.write("\n".join(L + project_style_lines(asset, inp)))
 
 
+FAST_BUILD = """- Work in this order. Fusing is by far the slowest step, and re-fusing the whole model after every tweak is what makes builds take
+  half an hour:
+  1. Write the build script so each major part (body, grip, trigger guard...) is made by its own function and saved to its own small
+     .blend under `parts/`. When something needs fixing, rebuild only that part and reuse the saved others.
+  2. Judge shape, proportions, colours and detail with the parts just sitting in place, NOT fused. They look the same in a render.
+     Do all your reshaping here, and only go on when you are happy with every view and close-up.
+  3. Put small details (screws, grooves, vents, knurling) into the part they sit on, not into the finished model. Repeated raised
+     or cut patterns are better modelled straight into that part's surface than fused on one by one.
+  4. Fuse the parts once, at the end. Do it in ONE step, not in a loop: put everything to add in a collection and use a single Boolean
+     modifier with `operand_type='COLLECTION'`, `solver='EXACT'`, `operation='UNION'`, `material_mode='INDEX'`; a second one with
+     'DIFFERENCE' does all the cuts. The same works for the details within a part.
+- Fusing goes wrong for a few known reasons, so prevent them: give every piece clean closed geometry with outward normals and no
+  self-intersections (check after bevelling; a bevel wider than half the thinnest edge folds over itself), let pieces overlap by at
+  least 0.5 mm instead of touching, and never leave two faces in the same plane.
+- If the weld check fails, find the one piece that causes it (check each part on its own first), fix that piece and fuse again. Do not
+  put retries with random offsets around every operation. If a tiny cosmetic detail keeps breaking the weld after two tries, simplify
+  or drop it and say so in the summary.
+- Render only what you need to see: two or three views while shaping, the full set once near the end."""
+
+
 def like_models(payload):
     """The existing models a new one should look like it belongs with: [(asset, version id)], at most 3."""
     out = []
@@ -1213,10 +1233,11 @@ def write_sketch_brief(d, asset, payload, blender, ver):
     L += variant_lines(payload)
     L += ["", "## How to build it",
           "- Deliver ONE mesh object named after the asset: a single continuous, welded, watertight surface. You may model the parts "
-          "separately while you work, but before you finish fuse them into one (Boolean modifier, UNION, EXACT solver, applied, part by "
-          "part), so parts become one skin where they meet. No interpenetrating shells, no floating pieces, no faces hidden inside.",
+          "separately while you work, but before you finish fuse them into one (Boolean modifier, UNION, EXACT solver, applied), "
+          "so parts become one skin where they meet. No interpenetrating shells, no floating pieces, no faces hidden inside.",
           "- Bevel and round each part before fusing it; after the last union merge by distance, recalculate normals outward and shade "
           "smooth with sharp edges kept (auto smooth or weighted normals).",
+          FAST_BUILD,
           "- Colours come from material slots on that one mesh: assign each region's faces to its material (a Boolean keeps the materials "
           "of the pieces it joins).",
           "- Only keep something as its own object if it cannot be part of the skin (see-through glass, a part the artist says must move "
