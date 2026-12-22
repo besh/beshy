@@ -1652,6 +1652,69 @@ function modal(html, { bare = false, sticky = false } = {}) {
 }
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 
+// ------------------------------------------------------------------ updates
+let UP = { state: '' }, upTimer = 0;
+const upWorking = (s) => ['downloading', 'waiting', 'installing'].includes(s);
+function renderUpdate() {
+  const b = $('#btnUpdate');
+  b.hidden = !UP.state;
+  b.textContent = UP.state === 'available' ? `Update to ${UP.latest}` : UP.state === 'waiting' ? 'Update waiting' : 'Updating...';
+  b.title = 'A new version of Beshy is ready to install';
+}
+const noteLine = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '$1');
+function relNotes(md) {
+  return md.split(/\r?\n/).reduce((h, l) => {
+    const li = l.match(/^\s*[-*] (.*)/), open = h.endsWith('</li>');
+    return h + (li ? (open ? '' : '<ul>') + `<li>${noteLine(li[1])}</li>` : (open ? '</ul>' : '') + (l.trim() ? `<p>${noteLine(l.replace(/^#+ /, ''))}</p>` : ''));
+  }, '').replace(/<\/li>$/, '</li></ul>');
+}
+async function updateDialog() {
+  UP = await api('/api/update'); renderUpdate();
+  let gone = 0;
+  const mb = (n) => (n / 1048576).toFixed(1);
+  const draw = () => {
+    const u = UP, jobs = `${u.jobs} AI job${u.jobs === 1 ? '' : 's'}`;
+    const body = u.state === 'downloading' ? `Downloading${u.size ? `: ${mb(u.done)} of ${mb(u.size)} MB` : ''}<div class="upbar"><i style="width:${u.size ? u.done / u.size * 100 : 30}%"></i></div>`
+      : u.state === 'waiting' ? `Ready to install. Beshy is waiting for ${u.jobs ? jobs : 'its current work'} to finish, so nothing is lost. You can keep working.`
+        : u.state === 'installing' ? 'Installing. Beshy closes and comes back by itself, usually within a minute. This page reloads when it is back.'
+          : `${u.error ? `<div class="bad" style="margin-bottom:10px">${esc(u.error)}</div>` : ''}<div class="relnotes">${relNotes(u.notes)}</div>
+            <div class="dim">${u.kind === 'manual' ? 'This copy of Beshy can\'t update itself. Download the new version instead.' : u.kind === 'git' ? 'This copy runs from its code folder, so updating pulls the newest code from GitHub. It stops if you have changes there.' : `${u.size ? mb(u.size) + ' MB. ' : ''}Your models and settings stay as they are.`}${u.kind !== 'manual' && u.jobs ? ` It waits for ${jobs} to finish first.` : ''}</div>`;
+    const m = modal(`<div data-narrow class="dhead" id="upDlg">Beshy ${esc(u.latest)}</div><div class="dsub">You have ${esc(u.version)}.</div><div class="dbody">${body}</div>
+      <div class="dfoot"><a class="dim" href="${esc(u.page)}" target="_blank" rel="noopener">Download page</a><div class="grow"></div>
+      ${u.state === 'waiting' ? '<button class="btn" id="upStop">Don\'t update now</button>' : ''}${u.state === 'installing' ? '' : `<button class="btn" id="upClose">${upWorking(u.state) ? 'Hide' : 'Later'}</button>`}
+      ${u.state === 'available' && u.kind !== 'manual' ? '<button class="btn primary" id="upGo">Update now</button>' : ''}</div>`, { sticky: true });
+    if ($('#upClose', m)) $('#upClose', m).onclick = closeModal;
+    if ($('#upStop', m)) $('#upStop', m).onclick = () => api('/api/update/cancel', {}).catch(fail);
+    if ($('#upGo', m)) $('#upGo', m).onclick = async () => {
+      try { await saveReviewNow(); UP = await api('/api/update/install', {}); renderUpdate(); draw(); watch(); } catch (e) { fail(e); }
+    };
+  };
+  const watch = () => {
+    clearInterval(upTimer);
+    upTimer = setInterval(async () => {
+      let u;
+      try { u = await (await fetch('/api/update')).json(); } catch (e) {
+        if (UP.state !== 'installing') { UP.state = 'installing'; renderUpdate(); if ($('#upDlg')) draw(); }
+        if (++gone === 180) toast('Beshy has not come back yet. Start it again from its icon.', true, 60000);
+        return;
+      }
+      if (u.version !== UP.version) { clearInterval(upTimer); await saveReviewNow().catch(() => {}); return location.reload(); }
+      if (gone && u.state !== 'installing') { clearInterval(upTimer); closeModal(); UP = u; renderUpdate(); return toldUpdate(u); }
+      const same = JSON.stringify(u) === JSON.stringify(UP), shown = $('#upDlg') && !$('#modal').hidden;
+      UP = u; renderUpdate();
+      if (!upWorking(u.state)) clearInterval(upTimer);
+      if (!same && shown) draw();
+    }, 1000);
+  };
+  draw();
+  if (upWorking(UP.state)) watch();
+}
+function toldUpdate(u) {
+  if (u.updated) toast(`Beshy is now ${u.updated}.`, false, 8000);
+  if (u.failed) toast(`The update did not work, and your version was put back. ${u.failed}`, true, 30000);
+  if (u.updated || u.failed) api('/api/update/seen', {}).catch(() => {});
+}
+
 // ------------------------------------------------------------------ phone access
 async function phoneDialog(onboarding = false) {
   let d = await api('/api/phone'), via = '', busy = '', enable = '', note = '';
@@ -1769,7 +1832,10 @@ function settingsDialog(onboarding) {
         <select data-te="${t}" ${p ? '' : 'disabled'}>${p ? opts(effList(p, model), tv.effort, 'Default') : ''}</select>`;
     }
     const can = b.ok && ready(prov(d.defaultProvider));
-    h += `</div></div><div class="dfoot"><span class="dim">Agents run with full access to the version folder they are editing.</span><div class="grow"></div>
+    h += '</div>';
+    if (!onboarding) h += `<div class="sect">Updates <small>You have Beshy ${esc(st.version || '')}.</small><div class="grow"></div><button class="btn small" id="sUpdate">Check now</button></div>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sUpAuto" ${d.updateCheck === false ? '' : 'checked'}> Look for a new version once a day. Nothing is installed until you say so.</label>`;
+    h += `</div><div class="dfoot"><span class="dim">Agents run with full access to the version folder they are editing.</span><div class="grow"></div>
       ${onboarding ? '' : '<button class="btn" id="sCancel">Cancel</button>'}
       <button class="btn primary" id="sSave" ${can ? '' : 'disabled'}>${onboarding ? 'Continue' : 'Save'}</button></div>`;
     const m = modal(h, { sticky: true });
@@ -1788,6 +1854,13 @@ function settingsDialog(onboarding) {
       scanning = false;
       if (!ready(prov(d.defaultProvider))) d.defaultProvider = '';
       draw(); renderChips();
+    };
+    if ($('#sUpAuto', m)) $('#sUpAuto', m).onchange = (e) => { d.updateCheck = e.target.checked; };
+    if ($('#sUpdate', m)) $('#sUpdate', m).onclick = async (e) => {
+      const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Checking...';
+      try { UP = await api('/api/update/check', {}); renderUpdate(); } catch (err) { btn.disabled = false; btn.textContent = 'Check now'; return toast('GitHub could not be reached. Try again later.', true); }
+      if (UP.state) return updateDialog().catch(fail);
+      btn.textContent = 'Up to date';
     };
     if ($('#sCancel', m)) $('#sCancel', m).onclick = closeModal;
     $('#sSave', m).onclick = async () => {
@@ -1957,6 +2030,9 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ------------------------------------------------------------------ boot
+async function saveReviewNow() {
+  if (S.asset && S.vid) await api(`/api/assets/${S.asset.id}/versions/${S.vid}/review`, { notes: S.notes, preserve: S.preserve, instruction: S.instruction });
+}
 async function boot() {
   buildChrome();
   S.state = await api('/api/state');
@@ -1972,14 +2048,20 @@ async function boot() {
   let version = '';
   const ping = async () => {
     let v;
-    try { v = (await (await fetch('/api/ping')).json()).version; } catch (e) { return; }
+    try {
+      const r = await (await fetch('/api/ping')).json();
+      v = r.version;
+      if (r.update && !upWorking(UP.state)) { UP = { ...UP, ...r.update }; renderUpdate(); toldUpdate(r.update); }
+    } catch (e) { return; }
     if (!version) version = v;
     const busy = S.center !== 'review' || !$('#modal').hidden || drag || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
     if (v === version || busy) return;
-    if (S.asset && S.vid) await api(`/api/assets/${S.asset.id}/versions/${S.vid}/review`, { notes: S.notes, preserve: S.preserve, instruction: S.instruction });
+    await saveReviewNow();
     location.reload();
   };
+  $('#btnUpdate').onclick = () => updateDialog().catch(fail);
   setInterval(() => ping().catch(() => {}), 20000);
+  setTimeout(() => ping().catch(() => {}), 6000);
   ping().catch(() => {});
   selfTest();
 }

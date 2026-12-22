@@ -5,16 +5,25 @@
   #define AppVersion "0.0.0"
 #endif
 
+; tests/update.py builds copies under another name, so they never touch a real install.
+#ifndef Name
+  #define Name "Beshy"
+  #define Id "{{6B2F3C0E-8E0B-4E0C-9D2B-BE5A1F0C47B1}"
+#endif
+#ifndef Out
+  #define Out "..\dist"
+#endif
+
 [Setup]
-AppId={{6B2F3C0E-8E0B-4E0C-9D2B-BE5A1F0C47B1}
-AppName=Beshy
+AppId={#Id}
+AppName={#Name}
 AppVersion={#AppVersion}
 AppVerName=Beshy {#AppVersion}
 AppPublisher=Beshy
 AppPublisherURL=https://besh.github.io/beshy/
 AppSupportURL=https://github.com/besh/beshy/issues
 AppUpdatesURL=https://github.com/besh/beshy/releases
-DefaultDirName={localappdata}\Programs\Beshy
+DefaultDirName={localappdata}\Programs\{#Name}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -23,8 +32,8 @@ DisableDirPage=auto
 LicenseFile=..\LICENSE
 SetupIconFile=..\web\icon.ico
 UninstallDisplayIcon={app}\web\icon.ico
-UninstallDisplayName=Beshy
-OutputDir=..\dist
+UninstallDisplayName={#Name}
+OutputDir={#Out}
 OutputBaseFilename=Beshy-Setup
 Compression=lzma2/max
 SolidCompression=yes
@@ -48,8 +57,8 @@ Source: "..\tools\beshy_blender.py"; DestDir: "{app}\tools"; Flags: ignoreversio
 Source: "..\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\Beshy"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Beshy.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\web\icon.ico"; Comment: "Draw on a 3D model, let AI revise it in Blender"
-Name: "{autodesktop}\Beshy"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Beshy.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\web\icon.ico"; Comment: "Draw on a 3D model, let AI revise it in Blender"; Tasks: desktopicon
+Name: "{autoprograms}\{#Name}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Beshy.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\web\icon.ico"; Comment: "Draw on a 3D model, let AI revise it in Blender"
+Name: "{autodesktop}\{#Name}"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Beshy.vbs"""; WorkingDir: "{app}"; IconFilename: "{app}\web\icon.ico"; Comment: "Draw on a 3D model, let AI revise it in Blender"; Tasks: desktopicon
 
 [Run]
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\Beshy.vbs"""; WorkingDir: "{app}"; Description: "Start Beshy"; Flags: postinstall nowait skipifsilent

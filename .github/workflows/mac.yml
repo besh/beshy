@@ -37,6 +37,11 @@ jobs:
           sudo safaridriver --enable
           PY=$(ls /Applications/Blender.app/Contents/Resources/*/python/bin/python3.* | grep -v config | head -1)
           "$PY" -B tests/mac_app.py pics
+      - name: Update an installed copy to a newer one
+        if: always()
+        run: |
+          PY=$(ls /Applications/Blender.app/Contents/Resources/*/python/bin/python3.* | grep -v config | head -1)
+          "$PY" -B tests/update.py
       - name: Logs
         if: failure()
         run: cat ~/Beshy/start.log ~/Beshy/server.log || true

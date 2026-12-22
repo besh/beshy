@@ -34,6 +34,9 @@ svg.ic { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none
 .chip .dot.bad { background: var(--red); }
 .btnchip { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; color: var(--text); }
 .btnchip:hover { border-color: var(--line2); }
+.relnotes { max-height: 46vh; overflow-y: auto; line-height: 1.5; margin: 4px 0 12px; }
+.relnotes p { margin: 6px 0; } .relnotes ul { margin: 6px 0; padding-left: 20px; }
+.upbar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 10px 0; } .upbar i { display: block; height: 100%; background: var(--acc); transition: width .3s; }
 
 .btn { background: var(--panel2); border: 1px solid var(--line2); border-radius: 8px; padding: 7px 13px; cursor: pointer;
   display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }

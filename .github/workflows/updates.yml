@@ -1,0 +1,30 @@
+# After a release: does an older copy, on a clean Windows and a clean Mac, update itself to it from GitHub?
+name: updates
+on:
+  push:
+    branches: ['update-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blender (Mac)
+        if: runner.os == 'macOS'
+        run: brew install --cask blender
+      - name: Blender and Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        run: choco install -y --no-progress blender innosetup
+      - name: Update from the real release
+        shell: bash
+        env: { UPDATE_FROM_GITHUB: '1' }
+        run: |
+          PY=$(ls /Applications/Blender.app/Contents/Resources/*/python/bin/python3.* "/c/Program Files/Blender Foundation"/*/*/python/bin/python.exe 2>/dev/null | grep -v config | head -1)
+          "$PY" -B tests/update.py

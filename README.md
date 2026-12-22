@@ -32,6 +32,14 @@ installer with Inno Setup 6, and `installer/build-mac.sh` builds the Mac app and
 Needs: Windows 10/11 or macOS 11+, Blender 4.2+, Edge or Chrome (a Mac can also use Safari), and at least one of
 Claude Code or Codex installed and signed in.
 
+### Updates
+
+Once a day Beshy asks GitHub whether a newer release exists (Settings, Updates turns this off). When there is one, a button
+appears at the top: it shows what changed, and one click downloads it, checks its SHA-256, waits for running AI jobs, installs it
+and brings Beshy back. If the new version does not start, the old one is put back. Your library is never touched. A copy run from
+this repository pulls the newest `main` instead, and refuses when you have changes of your own. Versions before 0.10.0 can't do
+this yet, so install 0.10.0 by hand once. On a Mac, the first update may ask for permission under Privacy & Security, App Management.
+
 ## How it works
 
 - **Import** a `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Beshy copies it into

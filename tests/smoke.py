@@ -91,7 +91,7 @@ def main():
     with open(exe, "w") as f:
         f.write('@"%s" "%s" %%*\n' % (sys.executable, fake) if WIN else '#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, fake))
     os.chmod(exe, 0o755)
-    env = dict(os.environ, BESHY_WORKSPACE=WORK, BESHY_PORT=str(PORT), BESHY_PHONE_PORT=str(PHONE), PATH=BIN + os.pathsep + os.environ["PATH"], PYTHONDONTWRITEBYTECODE="1")
+    env = dict(os.environ, BESHY_WORKSPACE=WORK, BESHY_PORT=str(PORT), BESHY_PHONE_PORT=str(PHONE), PATH=BIN + os.pathsep + os.environ["PATH"], BESHY_UPDATE_URL="http://127.0.0.1:9/", PYTHONDONTWRITEBYTECODE="1")
     out = open(os.path.join(TMP, "out.txt"), "w")
     srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "beshy_server.py"), "--no-window", "--stay"], env=env, stdout=out, stderr=out, stdin=subprocess.DEVNULL)
     try:

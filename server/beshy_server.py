@@ -8,7 +8,7 @@ import base64, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, 
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import beshy_os, beshy_phone, beshy_usage
+import beshy_os, beshy_phone, beshy_usage, beshy_update
 from beshy_os import NOWIN, kill_tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -88,6 +88,7 @@ DEFAULT_SETTINGS = {
     "tasks": {k: {"provider": "", "model": "", "effort": ""} for k in TASKS},
     "lastBrowse": "",
     "lastExport": "",
+    "updateCheck": True,
 }
 
 
@@ -1434,6 +1435,8 @@ def job_thread(job, payload, resume=False):
 
 def start_job(kind, aid, payload, title):
     with LOCK:
+        if PAUSED:
+            raise RuntimeError("Beshy is updating. Send this again in a minute.")
         live = [j for j in JOBS.values() if j.status in ("queued", "preparing", "agent", "exporting")]
         if len(live) >= MAX_QUEUE:
             raise RuntimeError("%d AI jobs are already queued. Wait for some to finish or cancel them." % MAX_QUEUE)
@@ -1651,7 +1654,7 @@ def public_state(force=False):
         extra = [str(x) for x in (s.get("extraModels") or {}).get(p["id"], []) if str(x) not in have]
         p["models"] = [{"id": x, "label": x, "custom": True} for x in extra] + list(p.get("models") or [])
         provs.append(p)
-    return {"settings": s, "blender": blender_info(b), "providers": provs, "tasks": TASKS,
+    return {"version": VERSION, "settings": s, "blender": blender_info(b), "providers": provs, "tasks": TASKS,
             "workspace": WORK, "agentsDoc": os.path.join(ROOT, "AGENTS.md"), "port": PORT, "jobs": [j.public(10 ** 9) for j in JOBS.values()
                                         if j.status in ("queued", "preparing", "agent", "exporting")]}
 
@@ -1716,7 +1719,9 @@ class H(BaseHTTPRequestHandler):
             p = urllib.parse.unquote(u.path)
             if p == "/api/ping":
                 LAST_PING = time.time()
-                return self.send_json({"ok": True, "app": "beshy", "version": VERSION, "workspace": WORK})
+                return self.send_json({"ok": True, "app": "beshy", "version": VERSION, "workspace": WORK, "update": beshy_update.brief()})
+            if p == "/api/update":
+                return self.send_json(beshy_update.status())
             if p == "/api/phone":
                 return self.send_json(beshy_phone.status(q.get("quick") != "1"))
             if p == "/api/state":
@@ -1759,6 +1764,8 @@ class H(BaseHTTPRequestHandler):
                 pass
 
     def do_POST(self):
+        with LOCK:
+            POSTS.append(self)
         try:
             if not self.guard(True):
                 return self.send_json({"error": "forbidden"}, 403)
@@ -1771,6 +1778,9 @@ class H(BaseHTTPRequestHandler):
                 log("asked to quit")
                 threading.Timer(0.3, self.server.shutdown).start()
                 return self.send_json({"ok": True})
+            m = re.fullmatch(r"/api/update/(check|install|cancel|seen)", p)
+            if m:
+                return self.send_json(getattr(beshy_update, m.group(1))())
             if p.startswith("/api/phone/"):
                 return self.send_json(beshy_phone.desktop_post(p, b))
             return self.send_json(self.route_post(p, b))
@@ -1780,6 +1790,9 @@ class H(BaseHTTPRequestHandler):
                 self.send_json({"error": str(e)}, 400)
             except Exception:
                 pass
+        finally:
+            with LOCK:
+                POSTS.remove(self)
 
     @staticmethod
     def route_post(p, b):
@@ -1788,7 +1801,7 @@ class H(BaseHTTPRequestHandler):
             return public_state(force=True)
         if p == "/api/settings":
             s = load_settings()
-            for k in ("onboarded", "blender", "defaultProvider", "providers", "lastBrowse", "lastExport"):
+            for k in ("onboarded", "blender", "defaultProvider", "providers", "lastBrowse", "lastExport", "updateCheck"):
                 if k in b:
                     s[k] = b[k]
             if isinstance(b.get("extraModels"), dict):
@@ -2193,13 +2206,26 @@ def busy():
     return any(j.status in ("queued", "preparing", "agent", "exporting") for j in list(JOBS.values()))
 
 
+PAUSED = False      # no new jobs: the app is about to be replaced
+POSTS = []          # requests being worked on, such as an export
+HTTPD = None
+
+
+def pause_for_update(on=True):
+    """Stops new jobs from starting. False when something is still running, so nothing was paused."""
+    global PAUSED
+    with LOCK:
+        PAUSED = bool(on) and not busy() and not SCAN.get("running") and not POSTS
+        return PAUSED
+
+
 def idle_watch(httpd):
     """Quit a while after the window is closed, unless a job is still running."""
     while True:
         time.sleep(15)
         if beshy_phone.CFG["enabled"]:
             continue    # phones need Beshy to stay up with its window closed
-        if not busy() and not SCAN.get("running") and time.time() - LAST_PING > 120:
+        if not busy() and not SCAN.get("running") and not beshy_update.S["state"] in ("downloading", "waiting", "installing") and time.time() - LAST_PING > 120:
             log("idle, exiting")
             httpd.shutdown()
             return
@@ -2210,6 +2236,7 @@ def open_window():
 
 
 def main():
+    global HTTPD
     beshy_os.add_usual_paths()
     headless = "--no-window" in sys.argv
     running = already_running()
@@ -2218,7 +2245,8 @@ def main():
             open_window()
         return
     ThreadingHTTPServer.daemon_threads = True
-    httpd = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    HTTPD = httpd = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+    beshy_update.init(sys.modules[__name__])
     log("Beshy server on", PORT, "workspace", WORK)
     threading.Thread(target=detect_all, daemon=True).start()
     beshy_phone.init(sys.modules[__name__])
