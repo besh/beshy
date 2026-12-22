@@ -99,16 +99,64 @@ header .btn { font-size: 16px; padding: 12px 18px; }
 
 .rem { padding: 130px 0 0; overflow: hidden; }
 .rem h2 { font-size: clamp(64px, 16.4vw, 262px); text-align: center; white-space: nowrap; }
-.dev { position: relative; height: 640px; max-width: 1240px; margin: -22px auto 0; }
+.dev { position: relative; height: 700px; max-width: 1240px; margin: -22px auto 0; }
 .ph, .tb { position: absolute; background: #1e1f22; border: solid #000; outline: 2px solid #44464c; overflow: hidden; box-shadow: 0 40px 80px #000; }
 .ph img, .tb img { display: block; width: 100%; height: auto; }
 .tb { width: 800px; border-width: 16px; border-radius: 34px; left: 40px; top: 0; }
 .ph { width: 300px; border-width: 11px; border-radius: 48px; left: 740px; top: 60px; transform: rotate(5deg); }
 .wk { position: absolute; width: 230px; height: auto; right: 0; top: 60px; transform: rotate(4deg); filter: drop-shadow(0 30px 24px #000a); }
-.how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 50px; padding-top: 80px; padding-bottom: 100px; position: relative; background: var(--bg); }
-.how p, .spec p { color: var(--d); }
+.how { padding-top: 70px; padding-bottom: 120px; text-align: center; }
+.how p { color: var(--d); font-size: 22px; max-width: 26em; margin: 0 auto; } .how b.big { font-size: 34px; }
 b.big { display: block; color: var(--fg); font-size: 25px; line-height: 1.2; margin-bottom: 8px; }
-.spec { border-top: 1px solid #ffffff2e; padding: 80px 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 50px; }
+
+.ag { background: #f4ecdd; color: var(--k); padding: 120px 0; overflow: hidden; }
+.ag .g { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 70px; align-items: center; }
+.ag h2 { font-size: clamp(64px, 8.4vw, 124px); }
+.ag p { font-size: 22px; line-height: 1.42; margin-top: 24px; max-width: 25em; } .ag .fine { font-size: 17px; color: #5f5748; }
+.hand { position: relative; padding: 0 0 90px 0; }
+.ok { background: #3c4720; border-radius: 24px; width: 68%; overflow: hidden; color: #fff; display: flex; flex-direction: column; }
+.ok img { display: block; width: 62%; height: auto; margin: 26px auto 22px; filter: drop-shadow(0 20px 18px #0006); }
+.ok .bar { order: -1; display: flex; align-items: center; gap: 10px; background: #1b1c1f; padding: 14px 14px 14px 20px; font-size: 17px; } .ok .bar > span { color: var(--d); margin-right: auto; }
+.ok button { font: 700 17px/1.2 Figtree, sans-serif; display: flex; gap: 8px; align-items: center; border: 0; border-radius: 9px; background: #57c26a; color: #08210d; padding: 12px 16px; cursor: pointer; }
+.ok button svg, .turn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.term { position: absolute; right: 0; bottom: 0; width: 60%; background: #101113; color: var(--fg); border-radius: 18px; padding: 0 22px 22px; font: 500 16px/1.4 Consolas, "Cascadia Mono", Menlo, monospace; box-shadow: 0 30px 60px #0007; }
+.term .bar { color: var(--d); padding: 13px 0; margin-bottom: 14px; border-bottom: 1px solid #ffffff22; }
+.term p { font-size: 16px; line-height: 1.4; margin: 7px 0 0; } .term i { font-style: normal; color: var(--or); } .term .out { color: var(--d); padding-left: 18px; }
+.term .me { background: #2a2c31; border-radius: 9px; padding: 9px 12px; font-family: Figtree, sans-serif; margin-bottom: 13px; } .term .win { color: #7be08d; margin-top: 13px; }
+.js .hand:not(.go) .term p:not(.me) { opacity: 0; } .js .hand.go .term p:not(.me) { opacity: 0; animation: say .25s calc(var(--n) * .5s) ease-out forwards; }
+.js .hand:not(.go) .ok button { background: var(--or); color: #1b1304; } .js .hand:not(.go) .ok button svg { display: none; }
+
+/* A drum of cards. Without scripts it is a plain grid. */
+.ring { border-top: 1px solid #ffffff2e; padding: 100px 0 90px; overflow: clip; }
+.drum { list-style: none; margin: 0 auto; padding: 0 40px; max-width: 1320px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+.drum li { background: #1d1f23; border-radius: 30px; overflow: hidden; padding-bottom: 30px; }
+.drum h3 { font: 700 29px/1.2 Figtree, sans-serif; margin: 24px 30px 8px; } .drum li > p { color: #bdbec2; margin: 0 30px; font-size: 20px; line-height: 1.4; min-height: 2.8em; }
+.vis { height: 370px; position: relative; overflow: hidden; }
+.turn { display: none; }
+.round .stage { perspective: 1700px; height: 560px; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; } .round .stage:active { cursor: grabbing; }
+.round .drum { --w: min(520px, 78vw); --r: calc(var(--w) * 1.03); display: block; position: relative; width: var(--w); height: 100%; padding: 0; transform-style: preserve-3d; transform: translateZ(calc(var(--r) * -1)) rotateY(var(--a, 0deg)); transition: transform .95s cubic-bezier(.3, .9, .3, 1); }
+.round .drum li { position: absolute; inset: 0 0 auto; transform: rotateY(calc(var(--i) * 60deg)) translateZ(var(--r)); backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.round .drum li::after { content: ""; position: absolute; inset: 0; background: var(--bg); opacity: .62; transition: opacity .7s; pointer-events: none; } .round .drum li.on::after { opacity: 0; }
+.round .drum img { pointer-events: none; }
+.round .turn { display: flex; justify-content: center; gap: 14px; margin-top: 34px; }
+.turn button { width: 60px; height: 60px; border-radius: 50%; border: 0; background: var(--or); color: #1b1304; display: grid; place-items: center; cursor: pointer; } .turn svg { width: 26px; height: 26px; }
+
+.takes { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 2%; padding: 0 4%; }
+.takes img { width: 29%; height: auto; opacity: .5; } .takes .pick { width: 36%; opacity: 1; filter: drop-shadow(0 14px 14px #0004); }
+.takes::after { content: ""; position: absolute; left: 60%; top: 24px; width: 50px; height: 50px; border-radius: 50%; background: #57c26a url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50" fill="none" stroke="%2308210d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 26l8 8 15-17"/></svg>'); }
+@property --m { syntax: "<percentage>"; inherits: true; initial-value: 50%; }
+.cmp { position: absolute; left: 50%; top: 22px; bottom: 22px; aspect-ratio: 680 / 1140; translate: -50% 0; --m: 50%; }
+.cmp img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cmp img:first-child:not(:last-child) { clip-path: inset(0 calc(100% - var(--m)) 0 0); } .cmp img:nth-child(2) { clip-path: inset(0 0 0 var(--m)); }
+.cmp i { position: absolute; left: calc(var(--m) - 2px); top: -22px; bottom: -22px; width: 4px; background: var(--or); } .cmp i::after { content: ""; position: absolute; left: -16px; top: 54%; width: 36px; height: 36px; border-radius: 50%; background: var(--or); }
+.js .cmp:has(i) { animation: sweep 5s ease-in-out infinite alternate; } @keyframes sweep { 0%, 12% { --m: 14%; } 88%, 100% { --m: 86%; } }
+.cmp.half img:first-child { clip-path: polygon(0 0, 66% 0, 34% 100%, 0 100%); } .cmp.half img:nth-child(2) { clip-path: polygon(66% 0, 100% 0, 100% 100%, 34% 100%); }
+.v { position: absolute; top: 24px; font-weight: 700; font-size: 17px; background: #101113; color: #fff; padding: 6px 13px; border-radius: 9px; } .v.l { left: 24px; } .v.r { right: 24px; }
+.fam { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4%; } .fam img { width: 33%; height: 86%; object-fit: contain; } .fam img:last-child { width: 40%; } .fam svg { width: 13%; overflow: visible; }
+.ext { position: absolute; background: #fff; color: #1b1b1b; font-weight: 700; font-size: 20px; padding: 9px 16px; border-radius: 12px; box-shadow: 0 10px 22px #0004; }
+.tree { position: absolute; left: 50%; top: 50%; translate: -50% -50%; color: var(--k); font: 600 20px/1 Consolas, "Cascadia Mono", Menlo, monospace; width: 330px; }
+.tree p { padding: 10px 0 10px calc(var(--l, 0) * 34px + 40px); background: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" fill="none" stroke="%236a6b70" stroke-width="2.4" stroke-linejoin="round"><path d="M7 3h9l6 6v16H7z"/></svg>') calc(var(--l, 0) * 34px) 50% / 28px no-repeat; }
+.tree .f { background-image: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" fill="%23f5a02a"><path d="M2 6h9l3 3h12v15H2z"/></svg>'); }
 
 .end { text-align: center; padding: 70px 0 130px; }
 .end em { font-style: normal; color: var(--or); }
@@ -139,7 +187,7 @@ footer { padding: 30px 0 44px; font-size: 16px; color: var(--d); }
   .dull { padding-right: 140px; font-size: 16px; }
   .under { gap: 40px; } .under > p { font-size: 24px; } .under .cta { flex-direction: column; }
   .an .g { gap: 44px; }
-  .dev { height: 52vw; } .tb { width: 62vw; left: 24px; } .ph { width: 23vw; left: 57vw; } .wk { width: 18vw; right: 14px; }
+  .dev { height: calc(48vw + 100px); } .tb { width: 62vw; left: 24px; } .ph { width: 23vw; left: 57vw; } .wk { width: 18vw; right: 14px; }
 }
 @media (max-width: 980px) { header a[href="#marks"] { display: none; } }
 @media (max-width: 860px) {
@@ -156,8 +204,10 @@ footer { padding: 30px 0 44px; font-size: 16px; color: var(--d); }
   .fr { grid-template-columns: 1fr 1fr; } .fr figure { padding: 28px 0 70px; } .fr figure:last-child { grid-column: 1 / -1; padding: 40px 0 84px; } .fr figure:last-child .pic { width: 52%; } .fr figcaption { left: 16px; right: 16px; bottom: 16px; font-size: 34px; }
   .an { padding: 80px 0 64px; } .an .g { grid-template-columns: minmax(0, 1fr); } .an .shot { width: 820px; margin-left: -240px; border-radius: 0; } .an p { font-size: 20px; }
   .kit { flex-wrap: wrap; justify-content: center; gap: 22px 8px; margin-top: 50px; } .kit li { width: 23%; font-size: 14px; } .kit svg { width: 70px; height: 54px; }
-  .rem { padding-top: 90px; } .rem h2 { font-size: 16.4vw; } .dev { height: 118vw; margin-top: 16px; } .tb { width: 120vw; left: 16px; border-width: 11px; border-radius: 24px; } .ph { width: 50vw; left: 20px; top: 30vw; transform: rotate(-5deg); border-width: 9px; border-radius: 34px; } .wk { width: 32vw; right: 12px; top: 40vw; }
-  .how, .spec, .setup .g { grid-template-columns: minmax(0, 1fr); gap: 30px; } .how { padding-top: 56px; padding-bottom: 60px; } .spec { padding: 56px 0; }
+  .rem { padding-top: 90px; } .rem h2 { font-size: 16.4vw; } .dev { height: 142vw; margin-top: 16px; } .tb { width: 120vw; left: 16px; border-width: 11px; border-radius: 24px; } .ph { width: 50vw; left: 20px; top: 30vw; transform: rotate(-5deg); border-width: 9px; border-radius: 34px; } .wk { width: 32vw; right: 12px; top: 40vw; }
+  .setup .g, .ag .g { grid-template-columns: minmax(0, 1fr); gap: 30px; } .how { padding-top: 48px; padding-bottom: 80px; } .how p { font-size: 19px; } .how b.big { font-size: 27px; }
+  .ag { padding: 80px 0; } .ag h2 { font-size: 19vw; } .ag p { font-size: 19px; } .hand { padding-bottom: 210px; margin-top: 16px; } .ok { width: 100%; } .ok .bar { padding-left: 16px; } .ok img { width: 50%; } .term { width: 88%; padding: 0 16px 16px; } .term p { font-size: 15px; }
+  .drum { grid-template-columns: minmax(0, 1fr); padding: 0 22px; } .ring { padding: 70px 0 60px; } .vis { height: 300px; } .round .stage { height: 490px; } .drum h3 { font-size: 24px; margin: 20px 22px 6px; } .drum li > p { font-size: 18px; margin: 0 22px; } .ext { font-size: 16px; padding: 7px 11px; } .tree { font-size: 17px; width: 270px; }
   .end { padding: 40px 0 90px; } .end h2 { font-size: 16.5vw; } .setup { padding: 76px 0; }
 }
 </style>
@@ -235,25 +285,47 @@ footer { padding: 30px 0 44px; font-size: 16px; color: var(--d); }
   </div>
 </section>
 
-<section class="rem" id="remote">
-  <h2>Leave the desk</h2>
-  <div class="dev"><div class="tb"><img src="img/tablet.webp" alt="Drawing the front view of a walkie talkie on a tablet" loading="lazy" width="1180" height="820"></div><img class="wk" src="img/walkie.webp" alt="The finished walkie talkie model" loading="lazy" width="560" height="1240"><div class="ph"><img src="img/phone-mark.webp" alt="The radio on a phone with its button circled and a note: Bigger button. I want to hit it with gloves on." loading="lazy" width="640" height="1313"></div></div>
-  <div class="w how">
-    <p><b class="big">Boss it around by phone</b>Spin the new version, wipe it against the old one, circle the bit that bugs you, send.</p>
-    <p><b class="big">Draw on a tablet</b>Grab a pencil and draw the front, side, back and top. The computer at home builds it.</p>
-    <p><b class="big">From the couch or the bus</b>Connects privately over Tailscale from anywhere, or over your home Wi-Fi. The computer has to be on.</p>
+<section class="ag" id="agents">
+  <div class="w g">
+    <div>
+      <h2>Keep your agents.</h2>
+      <p>Beshy slots into the AI workflow you already have. Claude Code, Codex or whatever you run can drop a model in for you to mark up.</p>
+      <p>Approve it, and they pick up the latest through a local API, export it and put it in your project.</p>
+      <p class="fine">It all stays on your computer. The calls are in <a href="https://github.com/besh/beshy/blob/main/AGENTS.md">AGENTS.md</a>.</p>
+    </div>
+    <div class="hand" id="hand">
+      <div class="ok"><img src="img/radio-2.webp" alt="The finished radio, version 2" loading="lazy" width="680" height="1140"><div class="bar"><b>Rescue Radio</b><span>V02</span><button type="button" id="okBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg><span>Approve</span></button></div></div>
+      <div class="term"><div class="bar">your agent</div>
+        <p class="me">Put the approved radio in the game.</p>
+        <p><i>GET</i> /api/ready</p>
+        <p class="out">Rescue Radio, V02, approved</p>
+        <p><i>POST</i> /versions/V02/export</p>
+        <p class="out">rescue-radio.fbx</p>
+        <p><i>POST</i> /delivered</p>
+        <p class="win">The radio is in your project.</p>
+      </div>
+    </div>
   </div>
 </section>
 
+<section class="rem" id="remote">
+  <h2>Leave the desk</h2>
+  <div class="dev"><div class="tb"><img src="img/tablet.webp" alt="Drawing the front view of a walkie talkie on a tablet" loading="lazy" width="1180" height="820"></div><img class="wk" src="img/walkie.webp" alt="The finished walkie talkie model" loading="lazy" width="560" height="1240"><div class="ph"><img src="img/phone-mark.webp" alt="The radio on a phone with its button circled and a note: Bigger button. I want to hit it with gloves on." loading="lazy" width="640" height="1313"></div></div>
+  <div class="w how"><p><b class="big">From the couch or the bus</b>Connects privately over Tailscale from anywhere, or over your home Wi-Fi. The computer has to be on.</p></div>
+</section>
+
+<section class="ring" id="more" aria-roledescription="carousel" aria-label="What else Beshy does">
+  <div class="stage"><ul class="drum">
+      <li style="--i:0"><div class="vis" style="background:#f4ecdd" aria-hidden="true"><div class="takes"><img src="img/take-1.webp" alt="" loading="lazy" width="560" height="1060"><img class="pick" src="img/take-2.webp" alt="" loading="lazy" width="560" height="1060"><img src="img/take-3.webp" alt="" loading="lazy" width="560" height="1060"></div></div><h3>Ask for three takes</h3><p>Several agents work the same brief at once. Keep the best one.</p></li>
+      <li style="--i:1"><div class="vis" style="background:#8f9f4c" aria-hidden="true"><div class="cmp"><img src="img/radio-1.webp" alt="" loading="lazy" width="680" height="1140"><img src="img/radio-2.webp" alt="" loading="lazy" width="680" height="1140"><i></i></div><span class="v l">V01</span><span class="v r">V02</span></div><h3>Nothing gets lost</h3><p>Every pass is a version. Drag a line across two of them to see what moved.</p></li>
+      <li style="--i:2"><div class="vis" style="background:#f5a02a" aria-hidden="true"><div class="fam"><img src="img/radio-2.webp" alt="" loading="lazy" width="680" height="1140"><svg viewBox="0 0 80 40"><path class="red" style="stroke:#1b1304" d="M4 20H70M56 6L72 20 56 34"/></svg><img src="img/flashlight.webp" alt="" loading="lazy" width="710" height="917"></div></div><h3>Make it a family</h3><p>Point at models you like. The next one comes out matching.</p></li>
+      <li style="--i:3"><div class="vis" style="background:#5d6675" aria-hidden="true"><div class="cmp half"><img src="img/radio-wire.webp" alt="" loading="lazy" width="680" height="1140"><img src="img/radio-2.webp" alt="" loading="lazy" width="680" height="1140"></div></div><h3>Skip the dull stuff</h3><p>Retopology, UVs, textures, rigs and LODs are in there too.</p></li>
+      <li style="--i:4"><div class="vis" style="background:#d6342a" aria-hidden="true"><div class="cmp one"><img src="img/radio-2.webp" alt="" loading="lazy" width="680" height="1140"></div><span class="ext" style="left:9%;top:16%">.fbx</span><span class="ext" style="left:6%;top:62%">.glb</span><span class="ext" style="right:9%;top:12%">.obj</span><span class="ext" style="right:5%;top:42%">.stl</span><span class="ext" style="right:10%;top:72%">.blend</span></div><h3>Straight into your engine</h3><p>FBX for Unreal and Unity, GLB, OBJ, STL, or the .blend itself.</p></li>
+      <li style="--i:5"><div class="vis" style="background:#e9e9ea" aria-hidden="true"><div class="tree"><p class="f">rescue-radio</p><p class="f" style="--l:1">versions</p><p class="f" style="--l:2">V01</p><p class="f" style="--l:2">V02</p><p style="--l:3">model.blend</p><p style="--l:3">model.glb</p></div></div><h3>Keep your files</h3><p>The library is a folder on your computer.</p></li>
+  </ul></div>
+  <div class="turn"><button type="button" data-t="-1" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button type="button" data-t="1" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></div>
+</section>
 <div class="w">
-  <div class="spec">
-    <p><b class="big">Ask for three takes</b>Several agents work the same brief at once. Keep the best one.</p>
-    <p><b class="big">Nothing gets lost</b>Every pass is a version. Drag a line across two of them to see what moved.</p>
-    <p><b class="big">Make it a family</b>Point at models you like. The next one comes out matching.</p>
-    <p><b class="big">Skip the dull stuff</b>Retopology, UVs, textures, rigs and LODs are in there too.</p>
-    <p><b class="big">Straight into your engine</b>FBX for Unreal and Unity, GLB, OBJ, STL, or the .blend itself.</p>
-    <p><b class="big">Keep your files</b>The library is a folder on your computer.</p>
-  </div>
   <section class="end" id="get"><h2>Bring a sketch.<br><em>Even a bad one.</em></h2><div class="cta"><a class="btn" href="https://github.com/besh/beshy/releases/latest/download/Beshy-Setup.exe">Get it for Windows</a><a class="btn" href="https://github.com/besh/beshy/releases/latest/download/Beshy.dmg">Get it for Mac</a></div><p class="fine">You need Blender 4.2 or newer, plus Claude Code or Codex signed in.</p></section>
 </div>
 </main>
@@ -295,6 +367,43 @@ if (js) {
     (function go(t) { if (touched) return; const k = Math.min(1, Math.max(0, (t - t0) / 1500)), e = 1 - (1 - k) ** 3, over = Math.sin(k * Math.PI) * .2; put(1 - .5 * e - over); if (k < 1) requestAnimationFrame(go); })(t0);
   }, at + 250);
 }
+
+// Approve it, and the agent goes to work. It presses itself if nobody does.
+const hand = $('#hand');
+hand.querySelectorAll('.term p:not(.me)').forEach((p, i) => p.style.setProperty('--n', i + 1));
+const approve = () => { hand.classList.remove('go'); void hand.offsetWidth; hand.classList.add('go'); $('#okBtn span').textContent = 'Approved'; };
+if (js) $('#okBtn').addEventListener('click', approve); else $('#okBtn span').textContent = 'Approved';
+if (js) new IntersectionObserver((es, io) => { if (es[0].isIntersecting) { io.disconnect(); setTimeout(() => { if (!hand.classList.contains('go')) approve(); }, 1600); } }, { threshold: .6 }).observe(hand);
+
+// The drum: cards sit on a ring and turn to the front. Buttons, arrow keys, dragging or a click on a side card.
+const ring = $('#more'), stage = ring.querySelector('.stage'), drum = ring.querySelector('.drum'), cards = [...drum.children], step = 360 / cards.length;
+ring.classList.add('round');
+let face = 0, used = !js, over = false, near = false, grab = null;
+const turn = (n) => {
+  face = n; drum.style.setProperty('--a', -n * step + 'deg');
+  const f = ((n % cards.length) + cards.length) % cards.length;
+  cards.forEach((c, i) => { c.classList.toggle('on', i === f); c.setAttribute('aria-hidden', i !== f); });
+};
+const go = (d) => { used = true; drum.setAttribute('aria-live', 'polite'); turn(face + d); };
+if (!js) drum.style.transition = 'none';
+turn(0);
+ring.querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => go(+b.dataset.t)));
+ring.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1); } });
+stage.addEventListener('pointerdown', (e) => { grab = { x: e.clientX, d: 0, li: e.target.closest('li') }; stage.setPointerCapture(e.pointerId); });
+stage.addEventListener('pointermove', (e) => { if (!grab) return; grab.d = (e.clientX - grab.x) / drum.clientWidth; drum.style.transition = 'none'; drum.style.setProperty('--a', (-face + grab.d) * step + 'deg'); });
+const drop = (e) => {
+  if (!grab) return;
+  const g = grab; grab = null; if (js) drum.style.transition = '';
+  if (e.type === 'pointercancel') return turn(face);
+  if (Math.abs(g.d) > .03) return go(Math.abs(g.d) < .15 ? 0 : -Math.sign(g.d) * Math.max(1, Math.round(Math.abs(g.d))));
+  let k = g.li ? cards.indexOf(g.li) - ((face % cards.length) + cards.length) % cards.length : 0;
+  if (k > cards.length / 2) k -= cards.length; if (k < -cards.length / 2) k += cards.length;
+  if (k) go(k);
+};
+stage.addEventListener('pointerup', drop); stage.addEventListener('pointercancel', drop);
+ring.addEventListener('pointerenter', () => { over = true; }); ring.addEventListener('pointerleave', () => { over = false; });
+new IntersectionObserver((es) => { near = es[0].isIntersecting; }, { threshold: .5 }).observe(stage);
+setInterval(() => { if (near && !used && !over && !grab && !document.hidden && !ring.contains(document.activeElement)) turn(face + 1); }, 4200);
 
 // The second version is the real model. Its files load only when it comes near, and the picture stays if anything fails.
 const spin = $('#spin');

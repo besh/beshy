@@ -1,12 +1,12 @@
 # Beshy for agents
 
-Beshy is Dave's local 3D model review tool (Blender under the hood). This file is for AI agents working in
+Beshy is a local 3D model review tool (Blender under the hood). This file is for AI agents working in
 other projects (T3 threads, terminals) that need to pick models up from Beshy or hand models to it.
 
 ## Where things are
 
 `<workspace>` is `Documents\Beshy` for an installed copy (`~/Beshy` on a Mac), or `workspace\` beside the code when run from
-source (`E:\Beshy\workspace` on Dave's PC). `GET /api/ping` returns the exact path in `workspace`.
+source. `GET /api/ping` returns the exact path in `workspace`.
 
     <workspace>\assets\<asset-id>\asset.json                 name, folder, source, saved views
     <workspace>\assets\<asset-id>\versions\V01\model.blend   the model (source of truth for that version)
@@ -24,7 +24,7 @@ The highest-numbered version is the newest. Never edit files under `versions/`; 
 | Call | What it does |
 |---|---|
 | `GET /api/assets` | Every asset with its versions (id, kind, summary, stats). |
-| `POST /api/assets/import` `{"path", "name", "folder"}` | Add a model file as a new asset (V01) for Dave to review. |
+| `POST /api/assets/import` `{"path", "name", "folder"}` | Add a model file as a new asset (V01) for the artist to review. |
 | `POST /api/projects` `{"name", "root", "exts"}` | Create a project and import every model file under `root` (`exts: [".blend"]` limits the types). `POST /api/projects/<id>/sync` `{}` re-scans it. Progress is in `scan` of `GET /api/assets`. |
 | `POST /api/assets/<id>/versions/add` `{"path", "base", "by", "summary"}` | Register a model file as the next version of an asset. Use this to return work. |
 | `POST /api/assets/<id>/versions/<V>/export` `{"format", "dir", "name", "overwrite", "lods"}` | Write `fbx`, `glb`, `obj`, `stl`, `blend` or a turntable `mp4` into a folder. `lods: [50, 25, 12]` adds `_LOD1..3` files. |
@@ -34,7 +34,7 @@ Model files can be `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. 
 
 ## Approved models ("ready to go")
 
-When Dave approves a model in Beshy it becomes ready to pick up. This is the list to check before bringing art into a project.
+When the artist approves a model in Beshy it becomes ready to pick up. This is the list to check before bringing art into a project.
 
 | Call | What it does |
 |---|---|
@@ -51,6 +51,6 @@ pass that same path as `path` so a later project Sync does not re-import it as a
 into the project's art folder. If Beshy is not running, copy that version's `model.blend` instead.
 
 **Send a model for review and get notes back.** `import` it (or `versions/add` if the asset already exists) and
-tell Dave it is in Beshy. He marks it up and presses "Hand this to my own agent", which writes a `handoff` folder
-and gives him a prompt to paste to you. Its `BRIEF.md` holds his notes, the marked-up screenshots and how to
+tell the artist it is in Beshy. They mark it up and press "Hand this to my own agent", which writes a `handoff` folder
+and gives them a prompt to paste to you. Its `BRIEF.md` holds their notes, the marked-up screenshots and how to
 register your result.
