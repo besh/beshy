@@ -134,6 +134,23 @@ def main():
     # Started the way its icon does, only without a window.
     subprocess.Popen(["wscript.exe", os.path.join(APP, "Beshy.vbs"), "--background"] if WIN else ["sh", os.path.join(CODE, "start.sh"), "--background"], env=env)
     if not check("the old version runs", until(lambda: call("/api/ping")["version"] == OLD, 60)):
+        for n in ("server.log", "start.log"):
+            if os.path.exists(os.path.join(WORK, n)):
+                print("--- " + n + "\n" + open(os.path.join(WORK, n), encoding="utf8", errors="replace").read()[-2500:])
+        # The same start again, this time where its messages can be seen.
+        cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "Set-PSDebug -Trace 1; & '%s' -Background" % os.path.join(APP, "start.ps1")] if WIN else ["sh", "-x", os.path.join(CODE, "start.sh"), "--background"]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=40, env=env)
+            print("--- start", p.returncode, p.stdout[-3000:], p.stderr[-3000:])
+        except subprocess.TimeoutExpired as x:
+            print("--- start did not finish", str(x.stdout)[-3000:], str(x.stderr)[-3000:])
+        print("--- servers", servers())
+        if WIN:
+            try:
+                p = subprocess.run([sys.executable, os.path.join(CODE, "server", "beshy_server.py"), "--no-window"], capture_output=True, text=True, errors="replace", timeout=25, env=env)
+                print("--- server", p.returncode, p.stdout[-3000:], p.stderr[-3000:])
+            except subprocess.TimeoutExpired as x:
+                print("--- server ran", str(x.stdout)[-2000:], str(x.stderr)[-2000:])
         return
     call("/api/settings", {"onboarded": True})
     with open(os.path.join(WORK, "mine.txt"), "w") as f:
