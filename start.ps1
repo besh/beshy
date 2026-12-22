@@ -14,7 +14,8 @@ if (Test-Path $settings) {
 if (-not $blender) {
     $cands = @()
     foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-        if ($pf) { $cands += Get-ChildItem -Path (Join-Path $pf 'Blender Foundation') -Filter blender.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName } }
+        # Asked about a folder that does not exist, Get-ChildItem searches everything beside it, which can take minutes.
+        if ($pf -and (Test-Path (Join-Path $pf 'Blender Foundation'))) { $cands += Get-ChildItem -Path (Join-Path $pf 'Blender Foundation') -Filter blender.exe -Recurse -Depth 1 -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | ForEach-Object { $_.FullName } }
     }
     $steam = Join-Path ${env:ProgramFiles(x86)} 'Steam\steamapps\common\Blender\blender.exe'
     if (Test-Path $steam) { $cands += $steam }

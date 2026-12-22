@@ -155,12 +155,11 @@ function jobDialog(id) {
 }
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-// From the Home Screen, iOS draws the page under the status bar but still reports it that much too short, which leaves an
-// empty strip at the bottom. When the missing height is exactly the status bar's, the layout is stretched to the real edge.
+// From the Home Screen, iOS gives the page less height than the screen has. Nothing of the page is drawn in the strip that is left
+// at the bottom, only its background colour. That strip already clears the home bar, so the layout ends right above it.
 function fillScreen() {
-  const st = parseFloat(getComputedStyle($('#app')).paddingTop) || 0, wide = innerWidth > innerHeight;
-  const full = wide ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height), gap = full - innerHeight;
-  document.documentElement.style.setProperty('--gap', apple && standalone() && st > 0 && Math.abs(gap - st) <= 4 ? gap + 'px' : '0px');
+  const wide = innerWidth > innerHeight, full = wide ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+  document.documentElement.classList.toggle('strip', apple && standalone() && full - innerHeight > 20);
 }
 fillScreen();
 for (const ev of ['resize', 'orientationchange', 'pageshow']) window.addEventListener(ev, () => { fillScreen(); setTimeout(fillScreen, 350); });
