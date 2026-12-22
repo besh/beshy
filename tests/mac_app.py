@@ -58,6 +58,9 @@ def server_pids():
 
 # A Chrome nobody has opened yet makes macOS ask first, and nobody is there to answer on a test machine.
 sh("xattr", "-dr", "com.apple.quarantine", "/Applications/Google Chrome.app")
+chrome = HOME + "/Library/Application Support/Google/Chrome"
+os.makedirs(chrome, exist_ok=True)
+open(chrome + "/First Run", "w").close()        # no welcome dialog
 
 # ---- open it, like a double click
 r = sh("open", APP)
@@ -97,7 +100,7 @@ try:
             time.sleep(1)
     s = call("/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}}, base=W)["value"]
     sid = "/session/" + s["sessionId"]
-    call(sid + "/window/rect", {"width": 1600, "height": 950}, base=W)
+    call(sid + "/window/rect", {"x": 0, "y": 30, "width": 1024, "height": 680}, base=W)
     call(sid + "/url", {"url": URL + "/"}, base=W)
     time.sleep(8)
     js = lambda x: call(sid + "/execute/sync", {"script": x, "args": []}, base=W)["value"]
@@ -105,6 +108,12 @@ try:
     check("Safari shows the model", "tris" in js("return document.querySelector('#vpInfo').innerText"), js("return document.querySelector('#vpInfo').innerText"))
     check("Mac wording", "⌘" in js("return document.querySelector('#btnUndo').title"), js("return document.querySelector('#btnUndo').title"))
     open(PICS + "/safari.png", "wb").write(base64.b64decode(call(sid + "/screenshot", base=W)["value"]))
+    print("layout", js("""const r = (q) => { const b = document.querySelector(q).getBoundingClientRect(); return [q, b.x, b.y, b.width, b.height].join(' ') };
+        return [innerWidth, innerHeight, scrollX, scrollY, document.documentElement.scrollHeight, document.visibilityState, r('#app'), r('#top'), r('#left'), r('#gl'),
+        getComputedStyle(document.querySelector('#app')).opacity]"""))
+    sh("osascript", "-e", 'tell application "Safari" to activate')
+    time.sleep(2)
+    sh("screencapture", "-x", PICS + "/safari-screen.png")
     js("document.querySelector('#btnSettings').click()")
     time.sleep(1)
     open(PICS + "/safari-settings.png", "wb").write(base64.b64decode(call(sid + "/screenshot", base=W)["value"]))
@@ -112,8 +121,9 @@ except Exception as e:
     check("Safari", False, repr(e))
 finally:
     drv.kill()
+sh("killall", "Safari")
 sh("open", APP)
-time.sleep(8)
+time.sleep(12)
 sh("screencapture", "-x", PICS + "/app-model.png")
 r = call("/api/assets/%s/versions/V01/reveal" % aid, {})
 time.sleep(3)
