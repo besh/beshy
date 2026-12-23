@@ -32,7 +32,7 @@ then `workspace` beside the code. `install-shortcut.ps1` makes Windows shortcuts
 installer with Inno Setup 6, and `installer/build-mac.sh` builds the Mac app and disk image.
 
 Needs: Windows 10/11 or macOS 11+, Blender 4.2+, Edge or Chrome (a Mac can also use Safari), and at least one of
-Claude Code or Codex installed and signed in.
+Claude Code or Codex installed and signed in, for the AI features. Viewing, comparing and marking up models works without one.
 
 ### Updates
 

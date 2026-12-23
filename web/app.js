@@ -885,6 +885,7 @@ function renderChips() {
   $('#blenderChip').title = b.ok ? 'Blender ' + b.version + ' connected' : 'Blender not found';
   $('#blenderChip').innerHTML = `<span class="dot ${b.ok ? '' : 'bad'}"></span>${b.ok ? 'Blender ' + esc(b.version.replace(/ LTS.*/, '')) + ' connected' : 'Blender not found'}`;
   const r = resolveTask('revise');
+  $('#aiChip').classList.toggle('need', !r);
   $('#aiChip').innerHTML = `${ic('spark')}${r ? esc(r.p.name) + ' · ' + esc(r.label.replace(/^Claude /, '').replace(/ \(.*\)$/, '')) : 'Choose AI'}`;
 }
 
@@ -1851,14 +1852,28 @@ async function phoneDialog(onboarding = false) {
 
 function settingsDialog(onboarding) {
   const d = clone(S.state.settings);
-  let scanning = false;
+  let scanning = false, waiting = '';
+  // After "Sign in now": looks every few seconds whether the sign-in is done, for as long as this dialog is open.
+  const waitForSignIn = async (id) => {
+    waiting = id; draw();
+    for (const end = Date.now() + 6e5; Date.now() < end;) {
+      await new Promise((r) => setTimeout(r, 4000));
+      if (waiting !== id || !$('#sSave')) return;
+      let st;
+      try { st = await api('/api/detect', { quick: true }); } catch (e) { continue; }
+      if (waiting !== id || !$('#sSave')) return;
+      S.state = st;
+      if (ready(prov(id))) { waiting = ''; d.defaultProvider ||= id; draw(); renderChips(); return toast(`Signed in to ${prov(id).name}.`); }
+    }
+    waiting = ''; if ($('#sSave')) draw();
+  };
   const draw = () => {
-    const st = S.state, b = st.blender;
+    const st = S.state, b = st.blender, body = $('#modal .dbody'), top = body ? body.scrollTop : 0;
     const opts = (list, val, first) => (first ? `<option value="">${esc(first)}</option>` : '') + list.map((o) => `<option value="${esc(o.id)}" ${o.id === val ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
     const modelList = (p, val) => { const l = p.models.slice(); if (val && !l.find((m) => m.id === val)) l.push({ id: val, label: val }); l.push({ id: '__custom', label: 'Other model id...' }); return l; };
     const effList = (p, model) => (p.effortsByModel[model] || p.efforts).map((e) => ({ id: e, label: e }));
     let h = `<div class="dhead">${onboarding ? '<span class="logo"></span> Welcome to Beshy' : ic('gear') + ' Settings'}</div>
-      <div class="dsub">${onboarding ? 'Beshy looked for Blender and for AI subscriptions on this computer. Pick the one to use by default. You can change everything here later.' : 'Blender, AI subscriptions, and which model handles each task.'}</div>
+      <div class="dsub">${onboarding ? 'Beshy looked for Blender and for AI subscriptions on this computer. Pick the one to use by default. You can also skip this: viewing and marking up models works without one.' : 'Blender, AI subscriptions, and which model handles each task.'}</div>
       <div class="dbody">
       <div class="sect">Blender <small>${b.ok ? `<span class="ok">Found</span> · ${esc(b.version)}` : `<span class="bad">Not found. Install Blender or paste the path to ${MAC ? 'Blender.app' : 'blender.exe'}.</span>`}</small></div>
       <div class="field"><input id="sBlender" value="${esc(d.blender || b.path || '')}" placeholder="${MAC ? '/Applications/Blender.app' : 'C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe'}" spellcheck="false"></div>
@@ -1873,9 +1888,9 @@ function settingsDialog(onboarding) {
         <div><div class="pn">${esc(p.name)} <small class="dim" style="font-weight:400">via ${esc(p.via)}</small>${d.defaultProvider === p.id ? ' <small style="color:var(--acc2);font-weight:400">· default</small>' : ''}</div><div class="ps">${status}</div></div>
         ${ok ? `<select data-pm="${p.id}" title="Default model for this subscription">${opts(modelList(p, model), model)}</select>
         <select data-pe="${p.id}" title="Default effort">${opts(effList(p, model), own.effort || p.defaultEffort)}</select>` : '<span></span><span></span>'}
-        ${ok ? '' : `<div class="hint">${esc(p.installed ? p.loginHint : p.installHint)} ${p.installed ? `<button class="btn small" data-login="${p.id}" style="margin-left:10px;font-family:inherit">Sign in now</button>` : ''}</div>`}</div>`;
+        ${ok ? '' : `<div class="hint">${esc(p.installed ? p.loginHint : p.installHint)} ${p.installed ? `<button class="btn small" data-login="${p.id}" style="margin-left:10px;font-family:inherit">${waiting === p.id ? 'Open sign-in again' : 'Sign in now'}</button>` : ''}${waiting === p.id ? '<div style="margin-top:6px;color:var(--acc2)">Waiting for you to finish signing in...</div>' : ''}</div>`}</div>`;
     }
-    if (!st.providers.some(ready)) h += `<div class="bad" style="margin:6px 0">No signed-in subscription was found. Follow a hint above, then press Scan again.</div>`;
+    if (!st.providers.some(ready)) h += `<div class="bad" style="margin:6px 0">No signed-in subscription was found. Only the AI features need one.</div>`;
     else if (!d.defaultProvider) h += `<div style="margin:6px 0;color:var(--acc2)">Select the subscription Beshy should use by default.</div>`;
     h += `<div class="sect">Tasks <small>Override the subscription, model or effort per kind of job.</small></div><div class="tasks">
       <span class="th">Task</span><span class="th">Subscription</span><span class="th">Model</span><span class="th">Effort</span>`;
@@ -1888,14 +1903,15 @@ function settingsDialog(onboarding) {
         <select data-tm="${t}" ${p ? '' : 'disabled'}>${p ? opts(modelList(p, tv.model), tv.model, "Subscription's default") : ''}</select>
         <select data-te="${t}" ${p ? '' : 'disabled'}>${p ? opts(effList(p, model), tv.effort, 'Default') : ''}</select>`;
     }
-    const can = b.ok && ready(prov(d.defaultProvider));
+    const ai = ready(prov(d.defaultProvider));
     h += '</div>';
     if (!onboarding) h += `<div class="sect">Updates <small>You have Beshy ${esc(st.version || '')}.</small><div class="grow"></div><button class="btn small" id="sUpdate">Check now</button></div>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="sUpAuto" ${d.updateCheck === false ? '' : 'checked'}> Look for a new version once a day. Nothing is installed until you say so.</label>`;
     h += `</div><div class="dfoot"><span class="dim">Agents run with full access to the version folder they are editing.</span><div class="grow"></div>
       ${onboarding ? '' : '<button class="btn" id="sCancel">Cancel</button>'}
-      <button class="btn primary" id="sSave" ${can ? '' : 'disabled'}>${onboarding ? 'Continue' : 'Save'}</button></div>`;
+      <button class="btn primary" id="sSave">${onboarding ? (ai ? 'Continue' : 'Continue without AI') : 'Save'}</button></div>`;
     const m = modal(h, { sticky: true });
+    if (top) $('.dbody', m).scrollTop = top;
     const pickModel = (el, set) => { let v = el.value; if (v === '__custom') v = (prompt('Model id to pass to the CLI:') || '').trim(); set(v); draw(); };
     $$('input[name=defp]', m).forEach((r) => (r.onchange = () => { d.defaultProvider = r.value; draw(); }));
     $$('[data-pm]', m).forEach((s) => (s.onchange = () => pickModel(s, (v) => { (d.providers[s.dataset.pm] ||= {}).model = v || prov(s.dataset.pm).defaultModel; })));
@@ -1903,7 +1919,7 @@ function settingsDialog(onboarding) {
     $$('[data-tp]', m).forEach((s) => (s.onchange = () => { d.tasks[s.dataset.tp] = { provider: s.value, model: '', effort: '' }; draw(); }));
     $$('[data-tm]', m).forEach((s) => (s.onchange = () => pickModel(s, (v) => { d.tasks[s.dataset.tm].model = v; })));
     $$('[data-te]', m).forEach((s) => (s.onchange = () => { d.tasks[s.dataset.te].effort = s.value; }));
-    $$('[data-login]', m).forEach((b) => (b.onclick = () => api('/api/provider/login', { id: b.dataset.login }).then(() => toast('Finish signing in in the window that opened, then press Scan again.', false, 9000)).catch(fail)));
+    $$('[data-login]', m).forEach((b) => (b.onclick = () => api('/api/provider/login', { id: b.dataset.login }).then(() => { toast('Finish signing in in the window that opened.', false, 9000); if (waiting !== b.dataset.login) waitForSignIn(b.dataset.login); }).catch(fail)));
     $('#sBlender', m).onchange = (e) => { d.blender = e.target.value.trim(); };
     $('#sScan', m).onclick = async () => {
       scanning = true; draw();
@@ -1924,7 +1940,8 @@ function settingsDialog(onboarding) {
       try {
         S.state = await api('/api/settings', { ...d, onboarded: true });
         closeModal(); renderChips(); renderRight();
-        if (onboarding) phoneDialog(true).catch(fail);
+        if (onboarding && ai) phoneDialog(true).catch(fail);
+        else if (onboarding) toast('You are set. When you want AI, press Choose AI at the top.', false, 9000);
       } catch (e) { fail(e); }
     };
   };

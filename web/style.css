@@ -352,6 +352,6 @@ input[type=range] { accent-color: var(--acc); width: 110px; }
 .ckb { display: flex; align-items: center; gap: 7px; font-size: 13px; } .ckb input { width: 84px; padding: 5px 8px; }
 /* Narrower windows: the top bar drops words before it drops the model's name or a button. */
 @media (max-width: 1760px) { #top .brand b { display: none; } #blenderChip { font-size: 0; gap: 0; padding: 6px; } }
-@media (max-width: 1700px) { #aiChip { font-size: 0; gap: 0; } #modeSeg .ic { display: none; } }
+@media (max-width: 1700px) { #aiChip:not(.need) { font-size: 0; gap: 0; } #modeSeg .ic { display: none; } }
 @media (max-width: 1480px) { #stageSeg button:not(.on), #btnExport, #btnNewFrom, #btnVary { font-size: 0; gap: 0; } }
 @media (max-width: 1200px) { #aiChip, #btnOpenBlender { font-size: 0; gap: 0; } }

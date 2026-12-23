@@ -1883,7 +1883,8 @@ class H(BaseHTTPRequestHandler):
     @staticmethod
     def route_post(p, b):
         if p == "/api/detect":
-            _blender_info.clear()
+            if not b.get("quick"):
+                _blender_info.clear()
             return public_state(force=True)
         if p == "/api/settings":
             s = load_settings()
@@ -2011,7 +2012,7 @@ class H(BaseHTTPRequestHandler):
             if not pr or not pr["installed"]:
                 raise RuntimeError("That app is not installed on this computer.")
             args = ["auth", "login"] if pr["id"] == "claude" else ["login"]
-            subprocess.Popen(["cmd", "/c", "start", "Beshy sign-in", "cmd", "/k", pr["path"]] + args, env=clean_env())
+            beshy_os.sign_in(pr["path"], args, clean_env())
             return {"ok": True}
         if p == "/api/setcheck/look":
             return {"job": beshy_sets.start_look(str(b.get("project") or ""), b.get("folder"), b.get("ai")).public()}

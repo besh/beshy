@@ -20,7 +20,9 @@ FAKE = r'''
 import json, os, re, subprocess, sys, time
 a = sys.argv[1:]
 if "--version" in a: print("9.9.9 (stand-in)"); sys.exit()
-if a[:2] == ["auth", "status"]: print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "test"})); sys.exit()
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signed-out")
+if a[:2] == ["auth", "login"]: os.remove(out); print("signed in"); sys.exit()
+if a[:2] == ["auth", "status"]: print(json.dumps({"loggedIn": not os.path.exists(out), "authMethod": "claude.ai", "subscriptionType": "test"})); sys.exit()
 say = lambda **k: print(json.dumps(k), flush=True)
 brief = open("BRIEF.md", encoding="utf8").read()
 say(type="system", subtype="init", session_id="s1")
@@ -143,6 +145,8 @@ def main():
     with open(exe, "w") as f:
         f.write('@"%s" "%s" %%*\n' % (sys.executable, fake) if WIN else '#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, fake))
     os.chmod(exe, 0o755)
+    signed_out = os.path.join(BIN, "signed-out")
+    open(signed_out, "w").close()
     env = dict(os.environ, BESHY_WORKSPACE=WORK, BESHY_PORT=str(PORT), BESHY_PHONE_PORT=str(PHONE), PATH=BIN + os.pathsep + os.environ["PATH"], BESHY_UPDATE_URL="http://127.0.0.1:9/", PYTHONDONTWRITEBYTECODE="1")
     out = open(os.path.join(TMP, "out.txt"), "w")
     srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "server", "beshy_server.py"), "--no-window", "--stay"], env=env, stdout=out, stderr=out, stdin=subprocess.DEVNULL)
@@ -152,7 +156,16 @@ def main():
         st = call("/api/state")
         check("Blender found", st["blender"]["ok"], st["blender"])
         cl = next((p for p in st["providers"] if p["id"] == "claude"), {})
-        check("Claude found and signed in", cl.get("loggedIn") and cl.get("path", "").startswith(BIN), cl.get("path"))
+        check("Claude found, not signed in", cl.get("loggedIn") is False and cl.get("path", "").startswith(BIN), cl.get("path"))
+        s1 = call("/api/settings", {"onboarded": True, "defaultProvider": ""})
+        check("set up without a subscription", s1.get("settings", {}).get("onboarded") is True, s1.get("error", ""))
+        if MAC or os.environ.get("CI"):     # opens a terminal window
+            r = call("/api/provider/login", {"id": "claude"})
+            check("sign in opens a terminal that runs the sign-in", r.get("ok") and until(lambda: not os.path.exists(signed_out), 60), r)
+        else:
+            os.remove(signed_out)
+        st = call("/api/detect", {"quick": True})
+        check("the sign-in is noticed", next(p for p in st["providers"] if p["id"] == "claude")["loggedIn"] is True)
         blender = st["blender"]["path"]
         if MAC:
             app = blender.split("/Contents/")[0]

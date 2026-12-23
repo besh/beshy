@@ -1,7 +1,7 @@
 """Everything that differs between Windows and macOS, so the rest of Beshy does not have to care.
 
 Nothing here knows about assets, jobs or the web server."""
-import glob, os, plistlib, re, shutil, signal, socket, subprocess, sys, threading, time
+import glob, os, plistlib, re, shlex, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
 MAC = sys.platform == "darwin"
 WIN = os.name == "nt"
@@ -38,19 +38,23 @@ def add_usual_paths():
 
 
 _asked_shell = []
+SIGN_IN_AT = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")
 
 
 def add_shell_path():
-    """Asks the user's own shell for its PATH, once, for tools installed somewhere unusual."""
+    """Asks the user's own shell, once, for its PATH, for tools installed somewhere unusual, and for where they keep their sign-in."""
     if WIN or _asked_shell:
         return
     _asked_shell.append(1)
     try:
-        p = subprocess.run([os.environ.get("SHELL") or "/bin/zsh", "-ilc", 'printf "\\n@@%s@@\\n" "$PATH"'], capture_output=True, text=True,
+        p = subprocess.run([os.environ.get("SHELL") or "/bin/zsh", "-ilc", 'printf "\\n@@%s@@%s@@%s@@\\n" "$PATH" "$CLAUDE_CONFIG_DIR" "$CODEX_HOME"'], capture_output=True, text=True,
                            errors="replace", timeout=8, stdin=subprocess.DEVNULL, start_new_session=True)
-        m = re.search(r"@@(.+?)@@", p.stdout)
+        m = re.search(r"@@(.+?)@@(.*?)@@(.*?)@@", p.stdout)
         if m:
             _add_path(m.group(1).split(":"))
+            for k, v in zip(SIGN_IN_AT, m.groups()[1:]):
+                if v:
+                    os.environ.setdefault(k, v)
     except Exception:
         pass
 
@@ -150,6 +154,23 @@ def browse_roots():
 
 def reveal(path):
     subprocess.Popen(["/usr/bin/open", "-R", path] if MAC else ["explorer", "/select,", path])
+
+
+def sign_in(exe, args, env):
+    """Runs an AI tool's own sign-in in a terminal window the user can see and type in."""
+    if WIN:
+        subprocess.Popen(["cmd", "/c", "start", "Beshy sign-in", "cmd", "/k", exe] + args, env=env)
+        return
+    # Terminal runs a .command file without asking for permission to control it. It starts a fresh shell, so the PATH goes along.
+    path = os.path.join(tempfile.mkdtemp(prefix="beshy-"), "Beshy sign-in.command")
+    keep = "".join("export %s=%s\n" % (k, shlex.quote(env[k])) for k in ("PATH",) + SIGN_IN_AT if env.get(k))
+    with open(path, "w", encoding="utf8") as f:
+        f.write("#!/bin/sh\n%scd\nclear\nif %s; then\n  printf '\\nDone. Close this window and go back to Beshy.\\n'\n"
+                "else\n  printf '\\nThe sign-in did not finish. Go back to Beshy to try again.\\n'\nfi\n" % (keep, shlex.join([exe] + args)))
+    os.chmod(path, 0o700)
+    p = subprocess.run(["/usr/bin/open", "-a", "Terminal", path], capture_output=True, text=True, errors="replace", timeout=30)
+    if p.returncode:
+        raise RuntimeError("Terminal could not be opened: " + p.stderr.strip()[:200])
 
 
 def _browser():
