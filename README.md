@@ -42,6 +42,23 @@ and brings Beshy back. If the new version does not start, the old one is put bac
 this repository pulls the newest `main` instead, and refuses when you have changes of your own. Versions before 0.10.0 can't do
 this yet, so install 0.10.0 by hand once. On a Mac, the first update may ask for permission under Privacy & Security, App Management.
 
+## Triangle budgets and performance
+
+In **Settings**, set **Triangle budget per model** to a number such as `1000`. Leave it blank for no limit.
+**New** lets you override it for one model or a whole list. Enter `0` there to skip the limit for that build.
+The default also applies to variations and sets the starting target in **Retopology**.
+
+Beshy asks the AI to build within the budget, then checks the geometry after modifiers. If a new build or
+variation is over budget, Beshy adds removable Decimate modifiers to eligible meshes. The version summary
+reports the result. Rigged meshes, shape keys and very small parts can keep a model above budget.
+Check the silhouette and UVs after large reductions. Remove the modifiers in Blender to recover the original detail.
+Imports and existing versions stay unchanged.
+
+**Work in the background** runs one AI job at a time and requests at most four Blender worker threads.
+Jobs already running can finish. **Prefer GPU for texture baking** gives the texture agent a Cycles GPU
+setup command with CPU fallback. The viewport uses WebGL and previews use Eevee or Workbench.
+Model construction and mesh reduction still use the CPU.
+
 ## How it works
 
 - **Import** a `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` or `.ply`. Beshy copies it into

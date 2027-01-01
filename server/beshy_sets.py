@@ -186,6 +186,7 @@ def write_vary_brief(d, asset, payload, blender, ver):
         L += ["", "## Must not change", "These are fixed, however far the rest goes. Compare against the original at the end."] + ["- " + x for x in locks]
     elif not mix:
         L += ["", "Nothing is locked, but keep it a sensible size for what it is: the same real-world scale as the original."]
+    L += core.budget_lines(payload)
     L += ["", "## How to build it"]
     rules = core.common_rules()
     if rough:
@@ -197,7 +198,7 @@ def write_vary_brief(d, asset, payload, blender, ver):
         L += core.build_rules()
     L += ["- Same conventions as the original: ground at Z = 0 if it stands there, same facing direction, same naming style.",
           "- No leftover cameras, lights or default objects.", "",
-          core.tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % core.BTOOL, shots="", cams=""),
+          core.tool_lines(blender, ver),
           rules.replace("one or two plain sentences per note saying what you changed",
                         "first line: a name for this variation in two to five words. Then two or three plain sentences on what makes it different")]
     with open(os.path.join(d, "BRIEF.md"), "w", encoding="utf8") as f:

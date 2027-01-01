@@ -642,7 +642,10 @@ async function selectAsset(id, vid) {
   if (!a) return;
   const changed = !S.asset || S.asset.id !== id;
   S.asset = a;
-  if (changed) { S.preserve = []; S.cmpVid = null; }
+  if (changed) {
+    S.preserve = []; S.cmpVid = null;
+    if (S.state.settings.triangleBudget) S.recipe.retopo.target = '';
+  }
   localStorage.setItem('beshy.asset', id);
   setCenter('review');
   renderTree(); renderCrumb(); renderRefs();
@@ -1030,7 +1033,7 @@ function recipeCard() {
       ${stats.slice(0, 8).map((s) => `<div class="statrow"><span>${esc(s.name)}</span><span>${s.tris.toLocaleString()}</span></div>`).join('')}
       ${stats.length > 8 ? `<div class="statrow"><span>and ${stats.length - 8} more</span><span></span></div>` : ''}
       <label class="field" style="margin-top:10px"><span>Goal</span>${sel('goal', [['reduce', 'Reduce the triangle count'], ['quads', 'Rebuild as clean quads']])}</label>
-      <label class="field"><span>Target triangles</span><input data-rc="target" value="${esc(r.target)}" placeholder="${Math.round(tris / 2).toLocaleString()} (half)" inputmode="numeric"></label>
+      <label class="field"><span>Target triangles</span><input data-rc="target" value="${esc(r.target)}" placeholder="${retopoDefault(tris).toLocaleString()} ${S.state.settings.triangleBudget ? '(default)' : '(half)'}" inputmode="numeric"></label>
       <div class="pctrow">${[75, 50, 25, 10].map((p) => `<button class="btn small" data-pct="${p}">${p}%</button>`).join('')}</div>
       ${chk('keepUV', 'Keep existing UVs and textures working')}</div>${healthCard()}${toolsCard()}`;
   }
@@ -1130,7 +1133,7 @@ function batchDialog() {
   const draw = () => {
     const room = MAX_JOBS - liveJobs().length;
     const m = modal(`<div class="dhead" data-narrow>${ic(STAGES[st].icon)} ${STAGES[st].label} on several assets</div>
-      <div class="dsub">Uses the options set in the ${STAGES[st].label} tab and each asset's newest version. Four run at a time; the rest wait their turn.</div>
+      <div class="dsub">Uses the options set in the ${STAGES[st].label} tab and each asset's newest version. ${S.state.settings.backgroundMode ? 'One runs at a time in background mode.' : 'Up to four run at a time.'}</div>
       <div class="dbody"><div class="browser" style="height:320px">${list.map((a) => `<label class="brow"><input type="checkbox" data-b="${a.id}" ${pick.has(a.id) ? 'checked' : ''}> ${esc(a.folder ? a.folder + ' / ' : '')}${esc(a.name)} <span class="dim" style="margin-left:auto">${a.versions[a.versions.length - 1].id}</span></label>`).join('')}</div></div>
       <div class="dfoot"><button class="btn small" id="bAll">All</button><button class="btn small" id="bNone">None</button><div class="grow"></div>
         <button class="btn" id="bCancel">Cancel</button><button class="btn primary" id="bGo" ${pick.size && pick.size <= room ? '' : 'disabled'}>Run on ${pick.size} asset${pick.size === 1 ? '' : 's'}</button></div>`, { sticky: true });
@@ -1141,11 +1144,18 @@ function batchDialog() {
     $('#bGo', m).onclick = async () => {
       closeModal();
       const recipe = recipePayload();
-      if (st === 'retopo') { const tris = view.stats().reduce((x, y) => x + y.tris, 0); recipe.pct = tris ? Math.max(1, Math.min(100, Math.round(recipe.target / tris * 100))) : 50; delete recipe.target; }
+      const useBudget = st === 'retopo' && S.state.settings.triangleBudget && !S.recipe.retopo.target;
+      if (st === 'retopo' && !useBudget) {
+        const tris = view.stats().reduce((x, y) => x + y.tris, 0);
+        recipe.pct = tris ? Math.max(1, Math.min(100, Math.round(recipe.target / tris * 100))) : 50;
+        delete recipe.target;
+      }
       let n = 0;
       for (const a of list.filter((x) => pick.has(x.id))) {
         try {
-          const j = await api(`/api/assets/${a.id}/revise`, { base: a.versions[a.versions.length - 1].id, shots: [], notes: [], preserve: [], instruction: S.instruction, kind: task, recipe, ai: aiPayload(task) });
+          const version = a.versions[a.versions.length - 1];
+          if (useBudget) recipe.target = retopoDefault(version.stats?.triangles);
+          const j = await api(`/api/assets/${a.id}/revise`, { base: version.id, shots: [], notes: [], preserve: [], instruction: S.instruction, kind: task, recipe, ai: aiPayload(task) });
           watchJob(j.job); n++;
         } catch (e) { fail(e); }
       }
@@ -1154,11 +1164,15 @@ function batchDialog() {
   };
   draw();
 }
+function retopoDefault(tris) {
+  const budget = S.state.settings.triangleBudget;
+  return budget ? Math.min(tris || budget, budget) : Math.round(tris / 2);
+}
 function recipePayload() {
   const st = S.stage;
   if (st === 'review') return { pass: S.recipe.review.pass };
   const r = clone(S.recipe[st]);
-  if (st === 'retopo') { const tris = view.stats().reduce((a, s) => a + s.tris, 0); r.target = parseInt(String(r.target).replace(/[^0-9]/g, ''), 10) || Math.round(tris / 2); }
+  if (st === 'retopo') { const tris = view.stats().reduce((a, s) => a + s.tris, 0); r.target = parseInt(String(r.target).replace(/[^0-9]/g, ''), 10) || retopoDefault(tris); }
   if (st === 'rig') r.clips = [['aIdle', 'Idle'], ['aWalk', 'Walk'], ['aRun', 'Run'], ['aJump', 'Jump'], ['aWave', 'Wave']].filter(([k]) => r[k]).map(([, n]) => n);
   if (st === 'texture') r.maps = { base: r.mapBase, rough: r.mapRough, metal: r.mapMetal, normal: r.mapNormal };
   return r;
@@ -1507,7 +1521,7 @@ function renderShots() {
 }
 
 // ------------------------------------------------------------------ sketch to model
-const SK = { name: '', folder: '', height: '', prompt: '', style: localStorage.getItem('beshy.style') || '',
+const SK = { triangleBudget: '', name: '', folder: '', height: '', prompt: '', style: localStorage.getItem('beshy.style') || '',
   bevel: localStorage.getItem('beshy.bevel') || '45', detail: localStorage.getItem('beshy.detail') || '60', palette: JSON.parse(localStorage.getItem('beshy.palette') || '[]') };
 SK.like = [];       // models whose style the next build should match: [{ asset, version }]
 // The style picker: a search box whose list is open while the box has focus (CSS), filtered as you type.
@@ -1654,6 +1668,8 @@ function renderSketchPanel() {
       ${many ? `<label class="field"><span>What they have in common (optional)</span><textarea id="lsCommon" rows="3" placeholder="Props for an old fishing harbour. Worn and salty." spellcheck="false">${esc(SETS.LIST.common)}</textarea></label>` : ''}
       ${only(`<label class="field"><span>Height in cm (optional)</span><input data-sk="height" value="${esc(SK.height)}" placeholder="24" inputmode="decimal"></label>
       <label class="field"><span>What is it?</span><textarea data-sk="prompt" rows="4" placeholder="A chunky handheld rescue radio with an orange push-to-talk button and a rubber bumper." spellcheck="false">${esc(SK.prompt)}</textarea></label>`)}
+      <label class="field"><span>Triangle budget per model</span><input data-sk="triangleBudget" inputmode="numeric" value="${esc(SK.triangleBudget)}" placeholder="${S.state.settings.triangleBudget ? S.state.settings.triangleBudget.toLocaleString() + ' (default)' : 'No limit'}"></label>
+      <div class="using" style="margin:-4px 0 10px;text-align:left">Blank uses <a data-act="settings">Settings</a>. Enter 0 for no limit. Beshy can simplify dense meshes with removable modifiers.</div>
       ${likeField()}
       ${many && !SK.like.length ? `<label class="check" style="margin-bottom:12px" title="The others wait for it, then match its proportions, edges, materials and level of detail"><input type="checkbox" id="lsFollow" ${SETS.LIST.follow ? 'checked' : ''}> Build the first one first, then match the rest to it</label>` : ''}
       ${only(`<div class="field"><span>Concept art (optional, up to 6 images)</span></div>
@@ -1671,9 +1687,13 @@ function renderSketchPanel() {
   if (many) SETS.draw();
   renderJob();
 }
+function sketchBudget() {
+  return SK.triangleBudget.trim() ? { triangleBudget: SK.triangleBudget.trim() } : {};
+}
 async function sendList() {
   $('#btnBuildList').disabled = true;
-  await SETS.sendList({ folder: SK.folder.trim(), project: newProject(), ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), ai: aiPayload('sketch') }, 'sketch');
+  await SETS.sendList({ ...sketchBudget(), folder: SK.folder.trim(), project: newProject(), ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), ai: aiPayload('sketch') }, 'sketch');
+  if (!SETS.listMode) SK.triangleBudget = '';
   SK.like = []; SK.likeQ = '';
   renderRight();
 }
@@ -1681,9 +1701,9 @@ async function sendSketch() {
   skStash();
   if (!SK.prompt.trim() && !Object.keys(skStore).length && !skRefs.length) return toast('Describe what to build, add concept art, or draw a sketch first.', true);
   if (!resolveTask('sketch')) return settingsDialog(false);
-  const j = await api('/api/assets/sketch', { name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: newProject(), height: SK.height.trim(), prompt: SK.prompt, ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), refs: skRefs.map((r) => r.data), ai: aiPayload('sketch') });
+  const j = await api('/api/assets/sketch', { ...sketchBudget(), name: SK.name.trim() || 'New model', folder: SK.folder.trim(), project: newProject(), height: SK.height.trim(), prompt: SK.prompt, ...(SK.like.length ? { like: SK.like } : { style: SK.style, bevel: SK.bevel, detail: SK.detail, palette: SK.palette }), sketch: skStore.main || null, views: Object.fromEntries(Object.entries(skStore).filter(([k]) => k !== 'main')), refs: skRefs.map((r) => r.data), ai: aiPayload('sketch') });
   // Sent: start the next one clean, so an old sketch or description never ends up in another model.
-  skRefs.length = 0; SK.like = []; SK.likeQ = ''; SK.name = SK.prompt = SK.height = '';
+  skRefs.length = 0; SK.like = []; SK.likeQ = ''; SK.name = SK.prompt = SK.height = SK.triangleBudget = '';
   Object.keys(skStore).forEach((k) => delete skStore[k]);
   skView = 'main'; sketchClear(); renderSketchSeg();
   toast('Building. This usually takes several minutes.');
@@ -1877,6 +1897,13 @@ function settingsDialog(onboarding) {
       <div class="dbody">
       <div class="sect">Blender <small>${b.ok ? `<span class="ok">Found</span> · ${esc(b.version)}` : `<span class="bad">Not found. Install Blender or paste the path to ${MAC ? 'Blender.app' : 'blender.exe'}.</span>`}</small></div>
       <div class="field"><input id="sBlender" value="${esc(d.blender || b.path || '')}" placeholder="${MAC ? '/Applications/Blender.app' : 'C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe'}" spellcheck="false"></div>
+      <label class="check"><input type="checkbox" id="sBackground" ${d.backgroundMode ? 'checked' : ''}> Work in the background</label>
+      <div class="dim">Run one AI job at a time and limit Blender to at most four CPU threads. Running jobs can finish.</div>
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="sGpu" ${d.gpuBaking ? 'checked' : ''}> Prefer GPU for texture baking</label>
+      <div class="dim">Use a compatible Cycles GPU when available. Previews already use graphics acceleration. Mesh editing still uses the CPU.</div>
+      <div class="sect">Model defaults</div>
+      <label class="field"><span>Triangle budget per model</span><input id="sBudget" inputmode="numeric" value="${esc(d.triangleBudget || '')}" placeholder="No limit"></label>
+      <div class="dim">Applies to new models and variations. Beshy adds removable Decimate modifiers if needed. This also sets the initial target in Retopology. Leave blank to turn off.</div>
       <div class="sect">AI subscriptions <small>Beshy uses the apps you are already signed in to. No API keys.</small><div class="grow"></div>
         <button class="btn small" id="sScan" ${scanning ? 'disabled' : ''}>${scanning ? 'Scanning...' : 'Scan again'}</button></div>`;
     for (const p of st.providers) {
@@ -1920,6 +1947,9 @@ function settingsDialog(onboarding) {
     $$('[data-tm]', m).forEach((s) => (s.onchange = () => pickModel(s, (v) => { d.tasks[s.dataset.tm].model = v; })));
     $$('[data-te]', m).forEach((s) => (s.onchange = () => { d.tasks[s.dataset.te].effort = s.value; }));
     $$('[data-login]', m).forEach((b) => (b.onclick = () => api('/api/provider/login', { id: b.dataset.login }).then(() => { toast('Finish signing in in the window that opened.', false, 9000); if (waiting !== b.dataset.login) waitForSignIn(b.dataset.login); }).catch(fail)));
+    $('#sBackground', m).onchange = (e) => { d.backgroundMode = e.target.checked; };
+    $('#sGpu', m).onchange = (e) => { d.gpuBaking = e.target.checked; };
+    $('#sBudget', m).oninput = (e) => { d.triangleBudget = e.target.value.trim(); };
     $('#sBlender', m).onchange = (e) => { d.blender = e.target.value.trim(); };
     $('#sScan', m).onclick = async () => {
       scanning = true; draw();
@@ -1938,7 +1968,12 @@ function settingsDialog(onboarding) {
     if ($('#sCancel', m)) $('#sCancel', m).onclick = closeModal;
     $('#sSave', m).onclick = async () => {
       try {
+        const previousBudget = S.state.settings.triangleBudget;
         S.state = await api('/api/settings', { ...d, onboarded: true });
+        if (previousBudget !== S.state.settings.triangleBudget) {
+          S.recipe.retopo.target = '';
+          localStorage.setItem('beshy.recipe', JSON.stringify(S.recipe));
+        }
         closeModal(); renderChips(); renderRight();
         if (onboarding && ai) phoneDialog(true).catch(fail);
         else if (onboarding) toast('You are set. When you want AI, press Choose AI at the top.', false, 9000);

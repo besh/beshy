@@ -9,7 +9,9 @@ Commands
   render   out=<png> cam=<json file> [w=..] [h=..]       one render from a given camera
   inspect  [out=<json>]                                   object / modifier / material summary
 
-Nothing here saves the opened .blend except `import`.
+  gpu                                                      select a Cycles device before a bake script
+
+Only import, explicit edits and budgeted generation save model changes.
 Coordinates are Blender world space (Z up, metres).
 """
 import bpy, sys, os, json, math
@@ -106,6 +108,33 @@ def frame_camera(ob, direction, fov_deg=30.0, aspect=1.0):
     aim(ob, c + d * dist, c)
     ob.data.clip_start = max(dist / 2000, 0.001)
     ob.data.clip_end = dist * 20 + r * 20
+
+
+def cmd_gpu(a):
+    """Configure this Blender process only. Never write the artist's preferences."""
+    scene = bpy.context.scene
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        available = {item[0] for item in prefs.get_device_types(bpy.context)}
+        for backend in dict.fromkeys([prefs.compute_device_type, "OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"]):
+            if backend == "NONE" or backend not in available:
+                continue
+            try:
+                devices = prefs.get_devices_for_type(backend)
+                names = [d.name for d in devices if d.type == backend]
+                if names:
+                    prefs.compute_device_type = backend
+                    for device in devices:
+                        device.use = device.type == backend
+                    scene.cycles.device = "GPU"
+                    print("BESHY_OK gpu", backend, ", ".join(names))
+                    return
+            except Exception as e:
+                print("beshy:", backend, e)
+        scene.cycles.device = "CPU"
+    except Exception as e:
+        print("beshy: Cycles GPU unavailable:", e)
+    print("BESHY_OK gpu CPU fallback")
 
 
 def setup_studio(clay=False, bg=(0.022, 0.023, 0.027)):
@@ -275,18 +304,54 @@ def representative_color(mat):
                 mat.node_tree.links.remove(l)
 
 
+def triangle_counts():
+    dg = bpy.context.evaluated_depsgraph_get()
+    counts = {}
+    for o in mesh_objects():
+        obj = o.evaluated_get(dg)
+        mesh = obj.data if obj.type == "MESH" else obj.to_mesh()
+        try:
+            if mesh is not None:
+                counts[o] = len(mesh.loop_triangles)
+        finally:
+            if obj.type != "MESH":
+                obj.to_mesh_clear()
+    return counts
+
+
+def fit_budget(counts, budget):
+    """Only on a new generated model, before making its thumbnail or viewport copy."""
+    total = sum(counts.values())
+    if not budget or total <= budget:
+        return counts
+    # Avoid breaking deformation or erasing small separate parts to meet a low target.
+    candidates = [(o, n) for o, n in counts.items() if n > 12 and o.type == "MESH"
+                  and not o.data.shape_keys and not o.find_armature() and not o.library]
+    room = sum(n - 12 for o, n in candidates)
+    if not room:
+        return counts
+    fraction = max(0, 1 - (total - budget) / room)
+    mods = []
+    for o, n in candidates:
+        mod = o.modifiers.new("Beshy triangle budget", "DECIMATE")
+        mod.ratio = int(12 + (n - 12) * fraction) / n
+        mods.append((o, mod))
+    reduced = triangle_counts()
+    if sum(reduced.values()) >= total or any(not reduced.get(o) for o, mod in mods):
+        for o, mod in mods:
+            o.modifiers.remove(mod)
+        return counts
+    bpy.ops.wm.save_mainfile()
+    return reduced
+
+
 def cmd_export(a):
     size = int(a.get("size", 512))
-    stats = {"objects": 0, "triangles": 0}
-    dg = bpy.context.evaluated_depsgraph_get()
-    for o in mesh_objects():
-        stats["objects"] += 1
-        if o.type == "MESH":
-            try:
-                me = o.evaluated_get(dg).data
-                stats["triangles"] += sum(len(p.vertices) - 2 for p in me.polygons)
-            except Exception:
-                pass
+    counts = triangle_counts()
+    final = fit_budget(counts, int(a.get("budget") or 0))
+    stats = {"objects": len(counts), "triangles": sum(final.values())}
+    if final != counts:
+        stats["beforeBudget"] = sum(counts.values())
     lo, hi = scene_bounds()
     stats["size"] = [round(v, 4) for v in (hi - lo)]
     if a.get("thumb"):
@@ -739,6 +804,7 @@ def cmd_inspect(a):
         objs.append(d)
     lo, hi = scene_bounds()
     info = {"file": bpy.data.filepath, "blender": bpy.app.version_string,
+            "triangles": sum(triangle_counts().values()),
             "unit_scale": bpy.context.scene.unit_settings.scale_length,
             "bounds_min": [round(v, 4) for v in lo], "bounds_max": [round(v, 4) for v in hi],
             "objects": objs,
@@ -752,7 +818,7 @@ def cmd_inspect(a):
 
 if __name__ == "__main__":
     cmd, a = parse_args()
-    fn = {"import": cmd_import, "export": cmd_export, "export_as": cmd_export_as, "views": cmd_views,
+    fn = {"gpu": cmd_gpu, "import": cmd_import, "export": cmd_export, "export_as": cmd_export_as, "views": cmd_views,
           "turntable": cmd_turntable, "check": cmd_check, "cleanup": cmd_cleanup, "gameready": cmd_gameready, "parts": cmd_parts, "render": cmd_render, "inspect": cmd_inspect}.get(cmd)
     if not fn:
         raise SystemExit("beshy_blender: unknown command " + cmd)

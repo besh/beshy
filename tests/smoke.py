@@ -37,6 +37,8 @@ if "GO SLOW" in brief:
     subprocess.Popen([blender, "-b", "--python", "slow.py"], stdout=subprocess.DEVNULL, start_new_session=True).wait()
     sys.exit()
 open("edit.py", "w").write("import bpy\nif not bpy.data.meshes: bpy.ops.mesh.primitive_cube_add()\nfor o in bpy.data.objects: o.scale *= 1.5\nbpy.ops.wm.save_mainfile()\n")
+if "Dense sphere" in brief:
+    open("edit.py", "w").write("import bpy\nbpy.ops.mesh.primitive_uv_sphere_add(segments=96, ring_count=64)\nbpy.ops.wm.save_mainfile()\n")
 say(type="assistant", message={"content": [{"type": "tool_use", "name": "Bash", "input": {"command": '"%s" -b model.blend --python edit.py' % blender}}]})
 r = subprocess.run([blender, "-b", "model.blend", "--python", "edit.py"], capture_output=True, text=True)
 open("SUMMARY.md", "w").write("Made it larger.")
@@ -116,11 +118,26 @@ def sets(aid):
     check("a variation becomes the original's next version", len(asset(aid)["versions"]) == n + 1, r.get("error"))
     call("/api/assets/%s/update" % one["id"], {"keep": True, "name": "Kept one"})
 
-    r = call("/api/assets/sketch", {"name": "First", "prompt": "A crate.", "ai": ai})
-    r2 = call("/api/assets/sketch", {"name": "Second", "prompt": "A barrel.", "follow": r.get("asset"), "ai": ai})
+    settings = {"triangleBudget": 1000, "backgroundMode": True, "gpuBaking": True}
+    saved = call("/api/settings", dict(settings, triangleBudget="1,000"))["settings"]
+    check("performance and triangle defaults save", all(saved[k] == v for k, v in settings.items()))
+    check("a fractional budget is refused", "error" in call("/api/settings", {"triangleBudget": 1.5}))
+    handoff = call("/api/assets/%s/handoff" % aid, {"base": "V01", "kind": "texture"})
+    with open(os.path.join(handoff["dir"], "BRIEF.md"), encoding="utf8") as f:
+        brief = f.read()
+        check("texture jobs use the GPU helper and offer a CPU fallback", "--python edit_01.py -- gpu" in brief and "device = 'CPU'" in brief)
+    r = call("/api/assets/sketch", {"name": "First", "prompt": "Dense sphere.", "ai": ai})
+    r2 = call("/api/assets/sketch", {"name": "Second", "prompt": "A barrel.", "triangleBudget": 2000, "follow": r.get("asset"), "ai": ai})
     done = [finished(x["job"]["id"]).get("status") for x in (r, r2)]
     b2 = open(os.path.join(WORK, "assets", r2["asset"], "versions", "V01", "BRIEF.md"), encoding="utf8").read() if done == ["done", "done"] else ""
     check("the second of a list matches the first", "Match the style of this model" in b2 and "**First**" in b2, done)
+
+    v = asset(r["asset"])["versions"][0]
+    check("the generated mesh is reduced to the saved budget", v["stats"].get("beforeBudget", 0) > 1000
+          and 950 <= v["stats"]["triangles"] <= 1000 and "Decimate" in v["summary"], v["stats"])
+    check("list override and background threads reach the brief", "**2,000 triangles**" in b2 and " -t " in b2)
+    check("an under-budget model is untouched", "beforeBudget" not in asset(r2["asset"])["versions"][0]["stats"])
+    call("/api/settings", {"triangleBudget": 0, "backgroundMode": False, "gpuBaking": False})
 
     c = call("/api/setcheck?budget=10")
     names = [m["name"] for m in c.get("models", [])]

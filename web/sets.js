@@ -254,7 +254,7 @@ export function initSets(B) {
     B.askNotify();
     await refresh();
     jobs.forEach((j) => B.watchJob(j));
-    if (n) toast(`${n} model${n === 1 ? '' : 's'} queued. Four are built at a time; each shows up in your library when it lands.`, false, 8000);
+    if (n) toast(`${n} model${n === 1 ? '' : 's'} queued. Each will appear in your library when ready.`, false, 8000);
     if (n === xs.length) { SETS.listMode = false; B.setCenter('review'); }
   }
 

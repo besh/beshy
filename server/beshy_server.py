@@ -93,6 +93,9 @@ DEFAULT_SETTINGS = {
     "lastBrowse": "",
     "lastExport": "",
     "updateCheck": True,
+    "triangleBudget": 0,
+    "backgroundMode": False,
+    "gpuBaking": False,
 }
 
 
@@ -107,6 +110,21 @@ def load_settings():
         else:
             s[k] = v
     return s
+
+
+def triangle_budget(value):
+    if value is None or value == "":
+        return 0
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}(,[0-9]{3}){1,2}", value):
+        value = value.replace(",", "")
+    if not re.fullmatch(r"[0-9]{1,9}", str(value)):
+        raise RuntimeError("Enter a whole number of triangles (up to 9 digits), or leave it blank.")
+    return int(value)
+
+
+def blender_threads(settings):
+    # Limit the thread count Blender requests for its worker pool.
+    return min(4, max(1, (os.cpu_count() or 2) // 2)) if settings.get("backgroundMode") else 0
 
 
 def save_settings(s):
@@ -274,8 +292,8 @@ def resolve_task(task, override=None):
 
 
 # ------------------------------------------------------------------ blender
-def blender_path():
-    s = load_settings()
+def blender_path(settings=None):
+    s = settings or load_settings()
     b = find_blender(s.get("blender", ""))
     if not b:
         raise RuntimeError("Blender was not found. Set its path in Settings.")
@@ -286,7 +304,11 @@ def blender_run(blend, cmd, args, timeout=600):
     """Run a beshy_blender.py command. Returns stdout. Raises on failure."""
     argfile = os.path.join(WORK, "args_%s.json" % uuid.uuid4().hex[:8])
     write_json(argfile, args)
-    c = [blender_path(), "-b"]
+    settings = load_settings()
+    c = [blender_path(settings), "-b"]
+    threads = blender_threads(settings)
+    if threads:
+        c += ["-t", str(threads)]
     if blend:
         c.append(blend)
     c += ["--python-exit-code", "3", "--python", BTOOL, "--", cmd, "@" + argfile]
@@ -462,9 +484,17 @@ def finish_version(aid, vid, meta):
     d = version_dir(aid, vid)
     blender_run(os.path.join(d, "model.blend"), "export",
                 {"glb": os.path.join(d, "model.glb"), "thumb": os.path.join(d, "thumb.png"),
-                 "stats": os.path.join(d, "stats.json"), "size": 512})
+                 "stats": os.path.join(d, "stats.json"), "size": 512, "budget": meta.get("triangleBudget", 0)})
     meta = dict(meta)
     meta["stats"] = read_json(os.path.join(d, "stats.json"), {})
+    stats = meta["stats"]
+    if meta.get("triangleBudget"):
+        note = "Triangle budget: {:,}. Final count: {:,}.".format(meta["triangleBudget"], stats["triangles"])
+        if "beforeBudget" in stats:
+            note += " Beshy reduced the original {:,} triangles with removable Decimate modifiers.".format(stats["beforeBudget"])
+        if stats["triangles"] > meta["triangleBudget"]:
+            note += " Still over budget. Use Retopology for finer control."
+        meta["summary"] = ((meta.get("summary") or "") + "\n\n" + note).strip()
     meta["status"] = "ready"
     meta["created"] = time.time()
     write_json(os.path.join(d, "meta.json"), meta)
@@ -775,19 +805,28 @@ def fmt3(v):
     return "(%.3f, %.3f, %.3f)" % tuple(v)
 
 
-def tool_lines(blender):
-    q = '"%s"' % blender
-    t = '"%s"' % BTOOL
-    return """## Tools
+def tool_lines(blender, ver, cams=None, texture=False):
+    settings = load_settings()
+    threads = blender_threads(settings)
+    q, t = '"%s"' % blender, '"%s"' % BTOOL
+    launch = q + " -b" + (" -t %d" % threads if threads else "") + " model.blend"
+    shots = ", plus shot_N from the artist's exact cameras" if cams else ""
+    cameras = " cams=input/cameras.json" if cams else ""
+    edit = f"`{launch} --python edit_01.py`"
+    if texture and settings.get("gpuBaking"):
+        edit = (f"`{launch} --python {t} --python edit_01.py -- gpu`\n"
+                "  Use this form for each bake script. The first script selects a Cycles GPU if available. "
+                "Keep that device setting. If GPU baking fails, retry with scene.cycles.device = 'CPU' using " + edit)
+    return f"""## Tools
 Blender {ver} is installed at {q}. Always run it headless from this folder.
 
 - Edit the model: write a Python (bpy) script, e.g. `edit_01.py`, then run
-  `{q} -b model.blend --python edit_01.py`
+  {edit}
   Your script must end with `bpy.ops.wm.save_mainfile()` so the change lands in model.blend.
 - Inspect the scene (objects, sizes, modifiers, materials, world bounds):
-  `{q} -b model.blend --python {t} -- inspect`
+  `{launch} --python {t} -- inspect`
 - Render check images into ./checks (three_quarter, front, right, back, left, top{shots}):
-  `{q} -b model.blend --python {t} -- views out=checks{cams}`
+  `{launch} --python {t} -- views out=checks{cameras}`
   Add `clay=1` for an untextured clay render that shows form and silhouette clearly.
   Add `views=front,right` to render only some views. These renders never modify model.blend.
 - Open the PNGs you render and actually look at them. Judge them against the brief like an art lead would,
@@ -849,7 +888,9 @@ def task_section(kind, payload, stats):
             pct = 0
         if pct > 0 and tris:
             target = max(int(tris * pct / 100), 1)
-        target = target or max(tris // 2, 1)
+        if not target:
+            budget = load_settings()["triangleBudget"]
+            target = min(tris or budget, budget) if budget else max(tris // 2, 1)
         L = ["## Task: retopology",
              "The model currently has about %s triangles. Bring it to about **%s triangles** (within 10%%)." % (format(tris, ","), format(target, ","))]
         if r.get("goal") == "quads":
@@ -1089,9 +1130,7 @@ def write_revise_brief(d, asset, base_vid, payload, blender, ver, kind="revise")
     if pres:
         L += ["", "## Preserve (must not change)"] + ["- " + p.strip() for p in pres]
     L += variant_lines(payload)
-    L += ["", tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % BTOOL,
-                                         shots=", plus shot_N from the artist's exact cameras" if cams else "",
-                                         cams=" cams=input/cameras.json" if cams else ""),
+    L += ["", tool_lines(blender, ver, cams, texture=kind == "texture"),
           common_rules(),
           "Start by inspecting the scene and rendering the current state so you know what you are changing."]
     with open(os.path.join(d, "BRIEF.md"), "w", encoding="utf8") as f:
@@ -1187,6 +1226,17 @@ def style_model_lines(d, payload):
             "a set, and nobody should mistake one for the other. Never save over the style model."]
 
 
+def budget_lines(payload):
+    budget = payload.get("triangleBudget")
+    if not budget:
+        return []
+    return ["", "## Triangle budget",
+            "Keep the entire model at or below **{:,} triangles** after modifiers. Plan the geometry for this limit from the start. "
+            "Spend triangles on the silhouette, simplify bevels and curves, and use materials for small details. "
+            "Check the total with the inspect command before finishing. Simplify and check again if over budget. "
+            "Report the final count in the summary.".format(budget)]
+
+
 def write_sketch_brief(d, asset, payload, blender, ver):
     inp = os.path.join(d, "input")
     os.makedirs(inp, exist_ok=True)
@@ -1256,9 +1306,10 @@ def write_sketch_brief(d, asset, payload, blender, ver):
     if style:
         L += ["", "## Style"] + ["- " + x for x in style]
     L += variant_lines(payload)
+    L += budget_lines(payload)
     L += ["", "## How to build it"] + build_rules() + [
           "- Remove any leftover default objects, cameras and lights.", "",
-          tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % BTOOL, shots="", cams=""),
+          tool_lines(blender, ver),
           common_rules().replace("one or two plain sentences per note saying what you changed",
                                  "a few plain sentences on what you built and how it is put together")]
     with open(os.path.join(d, "BRIEF.md"), "w", encoding="utf8") as f:
@@ -1296,7 +1347,7 @@ def write_critique_brief(d, asset, base_vid, blender, ver):
           "position of a vertex of that object nearest the spot you mean. Do not guess coordinates.",
           "Only report real problems you can see in your renders. Fewer good notes beat eight weak ones; an empty array is fine if "
           "the model is ready.", "",
-          tool_lines(blender).format(ver=ver, q='"%s"' % blender, t='"%s"' % BTOOL, shots="", cams=""),
+          tool_lines(blender, ver),
           "## Rules", "- Blender units are metres, Z is up, and the model's front faces -Y.",
           "- Never save model.blend. Do not touch files outside this folder. Do not launch the Blender UI.",
           "- Blender prints a lot to the console; pipe it through `tail` so you only read the end.", "",
@@ -1353,7 +1404,8 @@ def job_thread(job, payload, resume=False):
         job.phase = "Waiting for a free slot"
         while True:
             with LOCK:
-                if sum(1 for j in JOBS.values() if j.status in ("preparing", "agent", "exporting")) < MAX_JOBS:
+                slots = 1 if load_settings().get("backgroundMode") else MAX_JOBS
+                if sum(1 for j in JOBS.values() if j.status in ("preparing", "agent", "exporting")) < slots:
                     job.status = "preparing"
                     break
             if job.cancel:
@@ -1448,6 +1500,8 @@ def job_thread(job, payload, resume=False):
                 "recipe": payload.get("recipe") or {}, "variant": payload.get("variant") or None,
                 "notes": [{"n": n.get("n"), "text": n.get("text", "")} for n in payload.get("notes", [])],
                 "instruction": payload.get("instruction", ""), "seconds": round(time.time() - job.started)}
+        if job.kind in ("sketch", "vary") and payload.get("triangleBudget"):
+            meta["triangleBudget"] = payload["triangleBudget"]
         finish_version(job.aid, job.vid, meta)
         ok = True
         job.status, job.phase = "done", "Done"
@@ -1499,6 +1553,10 @@ def start_job(kind, aid, payload, title):
         if kind == "critique" and any(j.aid == aid and j.kind == "critique" for j in live):
             raise RuntimeError("The AI is already reviewing this asset.")
         resolve_task(kind, payload.get("ai"))  # fail fast with a readable message
+        if kind in ("sketch", "vary"):
+            # Freeze the chosen limit for queued jobs, retries and recovery.
+            budget = payload.get("triangleBudget", load_settings()["triangleBudget"])
+            payload = dict(payload, triangleBudget=triangle_budget(budget))
         if kind == "setcheck":
             if any(j.kind == "setcheck" for j in live):
                 raise RuntimeError("The AI is already looking at a set.")
@@ -1891,6 +1949,13 @@ class H(BaseHTTPRequestHandler):
             for k in ("onboarded", "blender", "defaultProvider", "providers", "lastBrowse", "lastExport", "updateCheck"):
                 if k in b:
                     s[k] = b[k]
+            if "triangleBudget" in b:
+                s["triangleBudget"] = triangle_budget(b["triangleBudget"])
+            for key in ("backgroundMode", "gpuBaking"):
+                if key in b:
+                    if not isinstance(b[key], bool):
+                        raise RuntimeError("Expected a checkbox value for " + key)
+                    s[key] = b[key]
             if isinstance(b.get("extraModels"), dict):
                 s["extraModels"] = {k: [str(x).strip()[:80] for x in v if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]+", str(x).strip())][:12]
                                     for k, v in b["extraModels"].items() if k in ("claude", "codex") and isinstance(v, list)}
